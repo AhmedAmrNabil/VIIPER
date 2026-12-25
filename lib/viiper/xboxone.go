@@ -1,0 +1,226 @@
+package main
+
+/*
+#include <stdint.h>
+#include <stdlib.h>
+
+typedef uintptr_t USBServerHandle;
+
+typedef uintptr_t XboxOneDeviceHandle;
+
+#define XBOXONE_BUTTON_DPAD_UP     0x0001u
+#define XBOXONE_BUTTON_DPAD_DOWN   0x0002u
+#define XBOXONE_BUTTON_DPAD_LEFT   0x0004u
+#define XBOXONE_BUTTON_DPAD_RIGHT  0x0008u
+#define XBOXONE_BUTTON_START       0x0010u
+#define XBOXONE_BUTTON_BACK        0x0020u
+#define XBOXONE_BUTTON_LTHUMB      0x0040u
+#define XBOXONE_BUTTON_RTHUMB      0x0080u
+#define XBOXONE_BUTTON_LSHOULDER   0x0100u
+#define XBOXONE_BUTTON_RSHOULDER   0x0200u
+#define XBOXONE_BUTTON_GUIDE       0x0400u
+#define XBOXONE_BUTTON_A           0x1000u
+#define XBOXONE_BUTTON_B           0x2000u
+#define XBOXONE_BUTTON_X           0x4000u
+#define XBOXONE_BUTTON_Y           0x8000u
+
+typedef struct {
+	// Button bitfield (lower 16 bits used; see XBOXONE_BUTTON_* defines)
+	uint32_t Buttons;
+	// Triggers: 0-255 (scaled to 10-bit 0-1023 on the GIP wire)
+	uint8_t LT;
+	uint8_t RT;
+	// Sticks: signed 16-bit little endian values
+	int16_t LX;
+	int16_t LY;
+	int16_t RX;
+	int16_t RY;
+	uint8_t Reserved[6];
+} XboxOneDeviceState;
+
+typedef void (*XboxOneRumbleCallback)(XboxOneDeviceHandle handle, uint8_t leftMotor, uint8_t rightMotor, uint8_t leftTrigger, uint8_t rightTrigger);
+
+static void viiper_call_xboxone_rumble(XboxOneRumbleCallback fn, XboxOneDeviceHandle handle, uint8_t left, uint8_t right, uint8_t leftTrigger, uint8_t rightTrigger) {
+	fn(handle, left, right, leftTrigger, rightTrigger);
+}
+
+*/
+import "C"
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"runtime/cgo"
+	"slices"
+
+	"github.com/Alia5/VIIPER/device"
+	"github.com/Alia5/VIIPER/device/xboxone"
+	"github.com/Alia5/VIIPER/internal/server/api"
+)
+
+// CreateXboxOne creates a new Xbox One (GIP) device on the bus with the given ID on the server associated with the given handle.
+// @param serverHandle Handle to the USB server.
+// @param outDeviceHandle Output parameter for the created device handle.
+// @param busID ID of the bus to add the device to.
+// @param autoAttachLocalhost If true, the device will be automatically attached to a USBIP-Client/Driver running on THIS machine.
+// @param idVendor Optional USB vendor ID to set on the device (0 = default 0x045E).
+// @param idProduct Optional USB product ID to set on the device (0 = default 0x02EA).
+//
+//export CreateXboxOne
+func CreateXboxOne(
+	serverHandle C.USBServerHandle,
+	outDeviceHandle *C.XboxOneDeviceHandle,
+	busID uint32,
+	autoAttachLocalhost bool,
+	idVendor uint16,
+	idProduct uint16,
+) bool {
+	sh := cgo.Handle(serverHandle)
+	shw, ok := sh.Value().(*usbServerHandleWrapper)
+	if !ok {
+		return false
+	}
+	bus := shw.s.GetBus(busID)
+	if bus == nil {
+		return false
+	}
+
+	opts := &device.CreateOptions{}
+	if idVendor != 0 {
+		opts.IDVendor = &idVendor
+	}
+	if idProduct != 0 {
+		opts.IDProduct = &idProduct
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	d, err := xboxone.New(ctx, opts)
+	if err != nil {
+		cancel()
+		return false
+	}
+	devCtx, err := bus.Add(d, cancel)
+	if err != nil {
+		cancel()
+		return false
+	}
+	exportMeta := device.GetDeviceMeta(devCtx)
+	if exportMeta == nil {
+		return false
+	}
+
+	if autoAttachLocalhost {
+		err := api.AttachLocalhostClient(
+			context.Background(),
+			exportMeta,
+			shw.s.GetListenPort(),
+			true,
+			slog.Default(),
+		)
+		if err != nil {
+			slog.Error("failed to auto-attach localhost client", "error", err)
+			return false
+		}
+	}
+
+	handleWrapper := &deviceHandleWrapper{
+		device:     d,
+		exportMeta: exportMeta,
+		usbServer:  shw,
+	}
+	*outDeviceHandle = C.XboxOneDeviceHandle(cgo.NewHandle(handleWrapper))
+
+	shw.mtx.Lock()
+	defer shw.mtx.Unlock()
+	shw.deviceHandles[busID] = append(shw.deviceHandles[busID], deviceHandle(*outDeviceHandle))
+	return true
+}
+
+// SetXboxOneDeviceState updates the input state of the Xbox One device associated with the given handle.
+// @param handle Handle to the Xbox One device to update.
+// @param state New input state to set on the device.
+//
+//export SetXboxOneDeviceState
+func SetXboxOneDeviceState(handle C.XboxOneDeviceHandle, state C.XboxOneDeviceState) bool {
+	dh := cgo.Handle(handle)
+	dhw, ok := dh.Value().(*deviceHandleWrapper)
+	if !ok {
+		return false
+	}
+	xboxonedevice, ok := dhw.device.(*xboxone.XboxOne)
+	if !ok {
+		return false
+	}
+	deviceState := xboxone.InputState{
+		Buttons: uint32(state.Buttons),
+		LT:      uint8(state.LT),
+		RT:      uint8(state.RT),
+		LX:      int16(state.LX),
+		LY:      int16(state.LY),
+		RX:      int16(state.RX),
+		RY:      int16(state.RY),
+	}
+	for i, v := range state.Reserved {
+		deviceState.Reserved[i] = byte(v)
+	}
+
+	xboxonedevice.UpdateInputState(deviceState)
+	return true
+}
+
+// RemoveXboxOne removes the Xbox One device associated with the given handle from the server.
+// @param handle Handle to the Xbox One device to remove.
+//
+//export RemoveXboxOne
+func RemoveXboxOne(handle C.XboxOneDeviceHandle) bool {
+	dh := cgo.Handle(handle)
+	dhw, ok := dh.Value().(*deviceHandleWrapper)
+	if !ok {
+		return false
+	}
+	if err := dhw.usbServer.s.RemoveDeviceByID(dhw.exportMeta.BusID, fmt.Sprintf("%d", dhw.exportMeta.DevID)); err != nil {
+		return false
+	}
+
+	shw := dhw.usbServer
+	busID := dhw.exportMeta.BusID
+
+	shw.mtx.Lock()
+	defer shw.mtx.Unlock()
+	shw.deviceHandles[busID] = slices.DeleteFunc(shw.deviceHandles[busID], func(h deviceHandle) bool {
+		return h == deviceHandle(handle)
+	})
+	dh.Delete()
+
+	return true
+}
+
+// SetXboxOneRumbleCallback sets a callback to be invoked when the host sends 4-motor GIP rumble commands to the device.
+// @param handle Handle to the Xbox One device.
+// @param callback Callback function receiving the device handle and left/right grip and left/right trigger motor intensities (0-255). Pass NULL to clear.
+//
+//export SetXboxOneRumbleCallback
+func SetXboxOneRumbleCallback(handle C.XboxOneDeviceHandle, cb C.XboxOneRumbleCallback) bool {
+	dh := cgo.Handle(handle)
+	dhw, ok := dh.Value().(*deviceHandleWrapper)
+	if !ok {
+		return false
+	}
+	xboxonedevice, ok := dhw.device.(*xboxone.XboxOne)
+	if !ok {
+		return false
+	}
+	if cb == nil {
+		xboxonedevice.SetRumbleCallback(nil)
+		return true
+	}
+	xboxonedevice.SetRumbleCallback(func(rumble xboxone.XOneRumbleState) {
+		C.viiper_call_xboxone_rumble(cb, handle,
+			C.uint8_t(rumble.LeftMotor),
+			C.uint8_t(rumble.RightMotor),
+			C.uint8_t(rumble.LeftTrigger),
+			C.uint8_t(rumble.RightTrigger),
+		)
+	})
+	return true
+}

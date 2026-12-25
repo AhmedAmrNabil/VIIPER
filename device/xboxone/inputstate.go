@@ -1,0 +1,174 @@
+package xboxone
+
+import (
+	"encoding/binary"
+	"io"
+)
+
+// InputState represents the controller state used to build a GIP input report.
+// Values follow XInput's convention, matching the xbox360 package.
+// viiper:wire xboxone c2s buttons:u32 lt:u8 rt:u8 lx:i16 ly:i16 rx:i16 ry:i16 reserved:u8*6
+type InputState struct {
+	// Button bitfield (lower 16 bits used; see Button* constants).
+	Buttons uint32
+	// Triggers: 0-255 (scaled to 10-bit 0-1023 on the GIP wire).
+	LT, RT uint8
+	// Sticks: signed 16-bit little-endian values (-32768 to 32767).
+	LX, LY   int16
+	RX, RY   int16
+	Reserved [6]byte
+}
+
+// NewInputState returns an Xbox One input state in its neutral/resting state.
+func NewInputState() *InputState { return &InputState{} }
+
+// BuildReport encodes InputState into the 18-byte GIP 0x20 gamepad input report.
+// Layout (indices in the returned slice):
+//
+//	 0: 0x20      - GIP Input Report Command
+//	 1: 0x00      - Options / Flags
+//	 2: seq       - Sequence counter (1-255; 0x00 is reserved in GIP)
+//	 3: 0x0E      - Payload length (14 bytes)
+//	 4-5: Buttons (little-endian uint16, GIP button bit layout)
+//	 6-7: LT      (little-endian uint16, 10-bit: 0-1023)
+//	 8-9: RT      (little-endian uint16, 10-bit: 0-1023)
+//	10-11: LX     (little-endian int16)
+//	12-13: LY     (little-endian int16)
+//	14-15: RX     (little-endian int16)
+//	16-17: RY     (little-endian int16)
+//
+// Note: ButtonGuide is reported asynchronously via GIP command 0x07 rather than
+// inside command 0x20.
+func (x *InputState) BuildReport(seq uint8) []byte {
+	b := make([]byte, gipInputReportSize)
+	b[0] = gipCmdInput
+	b[1] = 0x00
+	b[2] = seq
+	b[3] = gipInputPayloadSize
+
+	var buttons uint16
+	if x.Buttons&ButtonStart != 0 {
+		buttons |= gipBtnMenu
+	}
+	if x.Buttons&ButtonBack != 0 {
+		buttons |= gipBtnView
+	}
+	if x.Buttons&ButtonA != 0 {
+		buttons |= gipBtnA
+	}
+	if x.Buttons&ButtonB != 0 {
+		buttons |= gipBtnB
+	}
+	if x.Buttons&ButtonX != 0 {
+		buttons |= gipBtnX
+	}
+	if x.Buttons&ButtonY != 0 {
+		buttons |= gipBtnY
+	}
+	if x.Buttons&ButtonDPadUp != 0 {
+		buttons |= gipBtnDPadU
+	}
+	if x.Buttons&ButtonDPadDown != 0 {
+		buttons |= gipBtnDPadD
+	}
+	if x.Buttons&ButtonDPadLeft != 0 {
+		buttons |= gipBtnDPadL
+	}
+	if x.Buttons&ButtonDPadRight != 0 {
+		buttons |= gipBtnDPadR
+	}
+	if x.Buttons&ButtonLShoulder != 0 {
+		buttons |= gipBtnBumperL
+	}
+	if x.Buttons&ButtonRShoulder != 0 {
+		buttons |= gipBtnBumperR
+	}
+	if x.Buttons&ButtonLThumb != 0 {
+		buttons |= gipBtnStickL
+	}
+	if x.Buttons&ButtonRThumb != 0 {
+		buttons |= gipBtnStickR
+	}
+	binary.LittleEndian.PutUint16(b[4:6], buttons)
+
+	// Scale 8-bit triggers (0-255) to GIP 10-bit triggers (0-1023).
+	lt10 := uint16(uint32(x.LT) * 1023 / 255)
+	rt10 := uint16(uint32(x.RT) * 1023 / 255)
+	binary.LittleEndian.PutUint16(b[6:8], lt10)
+	binary.LittleEndian.PutUint16(b[8:10], rt10)
+
+	binary.LittleEndian.PutUint16(b[10:12], uint16(x.LX))
+	binary.LittleEndian.PutUint16(b[12:14], uint16(x.LY))
+	binary.LittleEndian.PutUint16(b[14:16], uint16(x.RX))
+	binary.LittleEndian.PutUint16(b[16:18], uint16(x.RY))
+
+	return b
+}
+
+// MarshalBinary encodes InputState to 20 bytes.
+func (x *InputState) MarshalBinary() ([]byte, error) {
+	b := make([]byte, InputWireSize)
+	binary.LittleEndian.PutUint32(b[0:4], x.Buttons)
+	b[4] = x.LT
+	b[5] = x.RT
+	binary.LittleEndian.PutUint16(b[6:8], uint16(x.LX))
+	binary.LittleEndian.PutUint16(b[8:10], uint16(x.LY))
+	binary.LittleEndian.PutUint16(b[10:12], uint16(x.RX))
+	binary.LittleEndian.PutUint16(b[12:14], uint16(x.RY))
+	copy(b[14:20], x.Reserved[:])
+	return b, nil
+}
+
+// UnmarshalBinary decodes 20 bytes into InputState.
+func (x *InputState) UnmarshalBinary(data []byte) error {
+	if len(data) < InputWireSize {
+		return io.ErrUnexpectedEOF
+	}
+	x.Buttons = binary.LittleEndian.Uint32(data[0:4])
+	x.LT = data[4]
+	x.RT = data[5]
+	x.LX = int16(binary.LittleEndian.Uint16(data[6:8]))
+	x.LY = int16(binary.LittleEndian.Uint16(data[8:10]))
+	x.RX = int16(binary.LittleEndian.Uint16(data[10:12]))
+	x.RY = int16(binary.LittleEndian.Uint16(data[12:14]))
+	copy(x.Reserved[:], data[14:20])
+	return nil
+}
+
+// XOneRumbleState is the wire format for 4-motor rumble commands sent from
+// device to client. GIP native motor values (0-100) are scaled to 0-255 for
+// consistency with other VIIPER controllers.
+// Total size: 4 bytes (fixed).
+//
+// viiper:wire xboxone s2c left:u8 right:u8 leftTrigger:u8 rightTrigger:u8
+type XOneRumbleState struct {
+	LeftMotor    uint8
+	RightMotor   uint8
+	LeftTrigger  uint8
+	RightTrigger uint8
+}
+
+// MarshalBinary encodes XOneRumbleState to 4 bytes.
+func (r *XOneRumbleState) MarshalBinary() ([]byte, error) {
+	return []byte{r.LeftMotor, r.RightMotor, r.LeftTrigger, r.RightTrigger}, nil
+}
+
+// UnmarshalBinary decodes 4 bytes into XOneRumbleState.
+func (r *XOneRumbleState) UnmarshalBinary(data []byte) error {
+	if len(data) < RumbleWireSize {
+		return io.ErrUnexpectedEOF
+	}
+	r.LeftMotor = data[0]
+	r.RightMotor = data[1]
+	r.LeftTrigger = data[2]
+	r.RightTrigger = data[3]
+	return nil
+}
+
+// scaleGIPMotor converts a GIP motor intensity (0-100) to 0-255.
+func scaleGIPMotor(v uint8) uint8 {
+	if v >= 100 {
+		return 255
+	}
+	return uint8((uint16(v)*255 + 50) / 100)
+}
