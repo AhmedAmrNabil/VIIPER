@@ -32,6 +32,9 @@ type XboxOne struct {
 	rumbleMu    sync.Mutex
 	rumbleState XOneRumbleState
 
+	ledMu       sync.Mutex
+	ledCallback func(XOneLEDState)
+
 	protoMu      sync.Mutex
 	poweredOn    bool
 	announced    bool
@@ -87,6 +90,13 @@ func (x *XboxOne) announceLoop() {
 // The returned function clears the callback if no newer callback replaced it.
 func (x *XboxOne) SetRumbleCallback(f func(XOneRumbleState)) func() {
 	return x.SetOutputCallback(f)
+}
+
+// SetLEDCallback sets a callback invoked when GIP 0x0A LED commands arrive.
+func (x *XboxOne) SetLEDCallback(f func(XOneLEDState)) {
+	x.ledMu.Lock()
+	x.ledCallback = f
+	x.ledMu.Unlock()
 }
 
 // UpdateInputState updates the device's current input state (thread-safe).
@@ -220,7 +230,7 @@ func (x *XboxOne) handleInterruptOut(out []byte) {
 		x.protoMu.Unlock()
 		notifyCount++
 	case gipCmdLED:
-		// LED mode/brightness accepted.
+		x.handleLEDPacket(payload)
 	case gipCmdRumble:
 		x.handleRumblePacket(payload)
 	}
@@ -237,6 +247,22 @@ func (x *XboxOne) handleInterruptOut(out []byte) {
 
 	for range notifyCount {
 		usbserver.NotifyReport(x, EndpointIn)
+	}
+}
+
+func (x *XboxOne) handleLEDPacket(payload []byte) {
+	if len(payload) < gipLEDPayloadSize || payload[0] != 0x00 {
+		return
+	}
+	state := XOneLEDState{
+		Mode:       payload[1],
+		Brightness: payload[2],
+	}
+	x.ledMu.Lock()
+	cb := x.ledCallback
+	x.ledMu.Unlock()
+	if cb != nil {
+		cb(state)
 	}
 }
 

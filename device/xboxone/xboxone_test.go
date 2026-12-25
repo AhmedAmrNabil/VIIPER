@@ -323,6 +323,33 @@ func TestGIPRumbleDecoding(t *testing.T) {
 	assert.Equal(t, xboxone.XOneRumbleState{}, got)
 }
 
+func TestGIPLEDDecoding(t *testing.T) {
+	dev, err := xboxone.New(context.Background(), nil)
+	require.NoError(t, err)
+
+	var got xboxone.XOneLEDState
+	called := 0
+	dev.SetLEDCallback(func(led xboxone.XOneLEDState) {
+		got = led
+		called++
+	})
+	defer dev.SetLEDCallback(nil)
+
+	// Solid white at default 20 nits (0x14)
+	dev.HandleTransfer(context.Background(), 2, usbip.DirOut, []byte{
+		0x0A, 0x20, 0x01, 0x03, 0x00, xboxone.LEDModeOn, 20,
+	})
+	require.Equal(t, 1, called)
+	assert.Equal(t, xboxone.XOneLEDState{Mode: xboxone.LEDModeOn, Brightness: 20}, got)
+
+	// Blink normal at 35 nits
+	dev.HandleTransfer(context.Background(), 2, usbip.DirOut, []byte{
+		0x0A, 0x20, 0x02, 0x03, 0x00, xboxone.LEDModeBlinkNormal, 35,
+	})
+	require.Equal(t, 2, called)
+	assert.Equal(t, xboxone.XOneLEDState{Mode: xboxone.LEDModeBlinkNormal, Brightness: 35}, got)
+}
+
 func TestStreamInputAndTriggerRumble(t *testing.T) {
 	s := viiperTesting.NewTestServer(t)
 	defer s.UsbServer.Close() //nolint:errcheck

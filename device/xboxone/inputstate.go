@@ -165,6 +165,12 @@ func (r *XOneRumbleState) UnmarshalBinary(data []byte) error {
 	return nil
 }
 
+// XOneLEDState represents a GIP 0x0A Guide button LED command from the host.
+type XOneLEDState struct {
+	Mode       uint8 // LEDMode* (0=Off, 1=On, 2=BlinkFast, 3=BlinkNormal, 4=BlinkSlow, 5=FadeSlow, 6=FadeFast)
+	Brightness uint8 // GIP brightness in nits (typically 0-50; 20 is standard default)
+}
+
 // scaleGIPMotor converts a GIP motor intensity (0-100) to 0-255.
 func scaleGIPMotor(v uint8) uint8 {
 	if v >= 100 {

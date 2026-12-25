@@ -96,11 +96,23 @@ const (
 // Virtual keycode reported for the Xbox Guide button (VK_LWIN).
 const gipVirtualKeyGuide uint8 = 0x5B
 
+// GIP LED modes (payload[1] of command 0x0A).
+const (
+	LEDModeOff         uint8 = 0x00
+	LEDModeOn          uint8 = 0x01
+	LEDModeBlinkFast   uint8 = 0x02
+	LEDModeBlinkNormal uint8 = 0x03
+	LEDModeBlinkSlow   uint8 = 0x04
+	LEDModeFadeSlow    uint8 = 0x05
+	LEDModeFadeFast    uint8 = 0x06
+)
+
 const (
 	gipHeaderSize        = 4
 	gipInputPayloadSize  = 14
 	gipInputReportSize   = gipHeaderSize + gipInputPayloadSize
 	gipRumblePayloadSize = 9
 	gipRumblePacketSize  = gipHeaderSize + gipRumblePayloadSize
+	gipLEDPayloadSize    = 3
 	gipMaxPacketSize     = 64
 )

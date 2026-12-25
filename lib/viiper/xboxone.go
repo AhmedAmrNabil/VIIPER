@@ -38,10 +38,24 @@ typedef struct {
 	uint8_t Reserved[6];
 } XboxOneDeviceState;
 
+#define XBOXONE_LED_MODE_OFF          0x00u
+#define XBOXONE_LED_MODE_ON           0x01u
+#define XBOXONE_LED_MODE_BLINK_FAST   0x02u
+#define XBOXONE_LED_MODE_BLINK_NORMAL 0x03u
+#define XBOXONE_LED_MODE_BLINK_SLOW   0x04u
+#define XBOXONE_LED_MODE_FADE_SLOW    0x05u
+#define XBOXONE_LED_MODE_FADE_FAST    0x06u
+
 typedef void (*XboxOneRumbleCallback)(XboxOneDeviceHandle handle, uint8_t leftMotor, uint8_t rightMotor, uint8_t leftTrigger, uint8_t rightTrigger);
 
 static void viiper_call_xboxone_rumble(XboxOneRumbleCallback fn, XboxOneDeviceHandle handle, uint8_t left, uint8_t right, uint8_t leftTrigger, uint8_t rightTrigger) {
 	fn(handle, left, right, leftTrigger, rightTrigger);
+}
+
+typedef void (*XboxOneLEDCallback)(XboxOneDeviceHandle handle, uint8_t mode, uint8_t brightness);
+
+static void viiper_call_xboxone_led(XboxOneLEDCallback fn, XboxOneDeviceHandle handle, uint8_t mode, uint8_t brightness) {
+	fn(handle, mode, brightness);
 }
 
 */
@@ -221,6 +235,31 @@ func SetXboxOneRumbleCallback(handle C.XboxOneDeviceHandle, cb C.XboxOneRumbleCa
 			C.uint8_t(rumble.LeftTrigger),
 			C.uint8_t(rumble.RightTrigger),
 		)
+	})
+	return true
+}
+
+// SetXboxOneLEDCallback sets a callback to be invoked when the host sends GIP 0x0A Guide LED commands.
+// @param handle Handle to the Xbox One device.
+// @param callback Callback receiving the device handle, LED mode (XBOXONE_LED_MODE_*), and brightness (0-50 nits). Pass NULL to clear.
+//
+//export SetXboxOneLEDCallback
+func SetXboxOneLEDCallback(handle C.XboxOneDeviceHandle, cb C.XboxOneLEDCallback) bool {
+	dh := cgo.Handle(handle)
+	dhw, ok := dh.Value().(*deviceHandleWrapper)
+	if !ok {
+		return false
+	}
+	xboxonedevice, ok := dhw.device.(*xboxone.XboxOne)
+	if !ok {
+		return false
+	}
+	if cb == nil {
+		xboxonedevice.SetLEDCallback(nil)
+		return true
+	}
+	xboxonedevice.SetLEDCallback(func(led xboxone.XOneLEDState) {
+		C.viiper_call_xboxone_led(cb, handle, C.uint8_t(led.Mode), C.uint8_t(led.Brightness))
 	})
 	return true
 }
