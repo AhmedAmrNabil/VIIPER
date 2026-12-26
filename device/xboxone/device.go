@@ -39,6 +39,7 @@ type XboxOne struct {
 	poweredOn    bool
 	announced    bool
 	guideDown    bool
+	batteryState XOneBatteryState
 	lastAnnounce time.Time
 	seq          uint8
 	ctrlQueue    [][]byte
@@ -98,6 +99,24 @@ func (x *XboxOne) SetLEDCallback(f func(XOneLEDState)) {
 	x.ledMu.Lock()
 	x.ledCallback = f
 	x.ledMu.Unlock()
+}
+
+// SetBattery updates the controller's battery state and, if powered on and the
+// encoded GIP 0x03 status byte changed, immediately queues a GIP 0x03 Status packet.
+func (x *XboxOne) SetBattery(state XOneBatteryState) {
+	x.protoMu.Lock()
+	prevByte := x.batteryState.StatusByte()
+	x.batteryState = state
+	newByte := x.batteryState.StatusByte()
+	shouldEmit := x.poweredOn && newByte != prevByte
+	if shouldEmit {
+		x.enqueueCtrlLocked(x.buildStatusPacketLocked())
+	}
+	x.protoMu.Unlock()
+
+	if shouldEmit {
+		usbserver.NotifyReport(x, EndpointIn)
+	}
 }
 
 // UpdateInputState updates the device's current input state (thread-safe).
@@ -241,7 +260,7 @@ func (x *XboxOne) handleInterruptOut(out []byte) {
 			switch payload[0] {
 			case gipPowerOn:
 				x.poweredOn = true
-				x.enqueueCtrlLocked([]byte{gipCmdStatus, gipOptInternal, x.nextSeqLocked(), 0x04, 0x80, 0x00, 0x00, 0x00})
+				x.enqueueCtrlLocked(x.buildStatusPacketLocked())
 				notifyCount += 2
 			case gipPowerStandby, gipPowerOff:
 				x.poweredOn = false
@@ -421,6 +440,20 @@ func (x *XboxOne) buildAnnouncePacketLocked() []byte {
 	pkt[31] = 0x00
 
 	return pkt
+}
+
+// buildStatusPacketLocked builds an 8-byte MS-GIPUSB 0x03 Status Device packet.
+func (x *XboxOne) buildStatusPacketLocked() []byte {
+	return []byte{
+		gipCmdStatus,
+		gipOptInternal,
+		x.nextSeqLocked(),
+		0x04,
+		x.batteryState.StatusByte(),
+		0x00,
+		0x00,
+		0x00,
+	}
 }
 
 // buildGuidePacketLocked builds a GIP 0x07 Virtual Key packet for the Guide button.

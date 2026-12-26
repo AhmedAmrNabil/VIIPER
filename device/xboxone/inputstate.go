@@ -171,6 +171,22 @@ type XOneLEDState struct {
 	Brightness uint8 // GIP brightness in nits (typically 0-50; 20 is standard default)
 }
 
+// XOneBatteryState represents the battery status reported via GIP 0x03 Status.
+type XOneBatteryState struct {
+	Type     uint8 // BatteryType* (0=Wired, 1=Standard, 2=ChargeKit, 3=Unknown)
+	Level    uint8 // BatteryLevel* (0=Empty, 1=Low, 2=Medium, 3=Full)
+	Charging bool  // True if actively charging
+}
+
+// StatusByte encodes XOneBatteryState into GIP 0x03 Status payload[0].
+func (b XOneBatteryState) StatusByte() uint8 {
+	v := gipStatusConnected | ((b.Type & 0x03) << 2) | (b.Level & 0x03)
+	if b.Charging {
+		v |= gipStatusCharging
+	}
+	return v
+}
+
 // scaleGIPMotor converts a GIP motor intensity (0-100) to 0-255.
 func scaleGIPMotor(v uint8) uint8 {
 	if v >= 100 {

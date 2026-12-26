@@ -46,6 +46,16 @@ typedef struct {
 #define XBOXONE_LED_MODE_FADE_SLOW    0x05u
 #define XBOXONE_LED_MODE_FADE_FAST    0x06u
 
+#define XBOXONE_BATTERY_TYPE_WIRED      0x00u
+#define XBOXONE_BATTERY_TYPE_STANDARD   0x01u
+#define XBOXONE_BATTERY_TYPE_CHARGE_KIT 0x02u
+#define XBOXONE_BATTERY_TYPE_UNKNOWN    0x03u
+
+#define XBOXONE_BATTERY_LEVEL_EMPTY     0x00u
+#define XBOXONE_BATTERY_LEVEL_LOW       0x01u
+#define XBOXONE_BATTERY_LEVEL_MEDIUM    0x02u
+#define XBOXONE_BATTERY_LEVEL_FULL      0x03u
+
 typedef void (*XboxOneRumbleCallback)(XboxOneDeviceHandle handle, uint8_t leftMotor, uint8_t rightMotor, uint8_t leftTrigger, uint8_t rightTrigger);
 
 static void viiper_call_xboxone_rumble(XboxOneRumbleCallback fn, XboxOneDeviceHandle handle, uint8_t left, uint8_t right, uint8_t leftTrigger, uint8_t rightTrigger) {
@@ -260,6 +270,31 @@ func SetXboxOneLEDCallback(handle C.XboxOneDeviceHandle, cb C.XboxOneLEDCallback
 	}
 	xboxonedevice.SetLEDCallback(func(led xboxone.XOneLEDState) {
 		C.viiper_call_xboxone_led(cb, handle, C.uint8_t(led.Mode), C.uint8_t(led.Brightness))
+	})
+	return true
+}
+
+// SetXboxOneBattery updates the battery status reported to the host via GIP 0x03 Status packets.
+// @param handle Handle to the Xbox One device.
+// @param batteryType Battery type (XBOXONE_BATTERY_TYPE_*).
+// @param batteryLevel Discrete battery level (XBOXONE_BATTERY_LEVEL_*).
+// @param charging True if the battery is actively charging.
+//
+//export SetXboxOneBattery
+func SetXboxOneBattery(handle C.XboxOneDeviceHandle, batteryType uint8, batteryLevel uint8, charging bool) bool {
+	dh := cgo.Handle(handle)
+	dhw, ok := dh.Value().(*deviceHandleWrapper)
+	if !ok {
+		return false
+	}
+	xboxonedevice, ok := dhw.device.(*xboxone.XboxOne)
+	if !ok {
+		return false
+	}
+	xboxonedevice.SetBattery(xboxone.XOneBatteryState{
+		Type:     batteryType,
+		Level:    batteryLevel,
+		Charging: charging,
 	})
 	return true
 }

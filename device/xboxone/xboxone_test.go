@@ -578,3 +578,50 @@ func TestGuideButtonNotDroppedUnderHighRateInput(t *testing.T) {
 	expected := []byte{1, 0, 1, 0, 1, 0, 1, 0, 1, 0}
 	assert.Equal(t, expected, guideEvents, "every Guide press and release must be delivered without eviction")
 }
+
+func TestBatteryStatusPacket(t *testing.T) {
+	dev, err := xboxone.New(context.Background(), nil)
+	require.NoError(t, err)
+
+	// Read initial 0x02 Announce to mark device announced.
+	announce := dev.HandleTransfer(context.Background(), 1, usbip.DirIn, nil)
+	require.Len(t, announce, 32)
+	require.Equal(t, byte(0x02), announce[0])
+
+	// Setting battery before Power On updates the initial 0x03 Status packet.
+	dev.SetBattery(xboxone.XOneBatteryState{
+		Type:     xboxone.BatteryTypeChargeKit,
+		Level:    xboxone.BatteryLevelMedium,
+		Charging: false,
+	})
+	// Power On
+	dev.HandleTransfer(context.Background(), 2, usbip.DirOut, []byte{0x05, 0x20, 0x01, 0x01, 0x00})
+	status := dev.HandleTransfer(context.Background(), 1, usbip.DirIn, nil)
+	require.Len(t, status, 8)
+	assert.Equal(t, byte(0x03), status[0])
+	assert.Equal(t, byte(0x20), status[1])
+	assert.Equal(t, byte(0x04), status[3])
+	// 0x80 (connected) | (2 << 2) (ChargeKit) | 2 (Medium) = 0x8A
+	assert.Equal(t, byte(0x8A), status[4])
+
+	// Duplicate battery state does not enqueue redundant 0x03 packets.
+	dev.SetBattery(xboxone.XOneBatteryState{
+		Type:     xboxone.BatteryTypeChargeKit,
+		Level:    xboxone.BatteryLevelMedium,
+		Charging: false,
+	})
+	assert.False(t, dev.HasPendingReport(1))
+
+	// Transitioning to charging immediately enqueues a new 0x03 Status packet.
+	dev.SetBattery(xboxone.XOneBatteryState{
+		Type:     xboxone.BatteryTypeChargeKit,
+		Level:    xboxone.BatteryLevelFull,
+		Charging: true,
+	})
+	assert.True(t, dev.HasPendingReport(1))
+	status2 := dev.HandleTransfer(context.Background(), 1, usbip.DirIn, nil)
+	require.Len(t, status2, 8)
+	assert.Equal(t, byte(0x03), status2[0])
+	// 0x80 (connected) | 0x10 (charging) | (2 << 2) (ChargeKit) | 3 (Full) = 0x9B
+	assert.Equal(t, byte(0x9B), status2[4])
+}

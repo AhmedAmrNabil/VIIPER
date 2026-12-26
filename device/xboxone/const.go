@@ -107,6 +107,28 @@ const (
 	LEDModeFadeFast    uint8 = 0x06
 )
 
+// GIP battery types (bits 2-3 of Status 0x03 payload[0]).
+const (
+	BatteryTypeWired     uint8 = 0x00 // Wired / USB powered (no battery)
+	BatteryTypeStandard  uint8 = 0x01 // Standard disposable (Alkaline)
+	BatteryTypeChargeKit uint8 = 0x02 // Rechargeable battery pack / Play & Charge kit
+	BatteryTypeUnknown   uint8 = 0x03
+)
+
+// GIP battery levels (bits 0-1 of Status 0x03 payload[0]).
+const (
+	BatteryLevelEmpty  uint8 = 0x00
+	BatteryLevelLow    uint8 = 0x01
+	BatteryLevelMedium uint8 = 0x02
+	BatteryLevelFull   uint8 = 0x03
+)
+
+// GIP Status 0x03 payload[0] flag bits.
+const (
+	gipStatusCharging  uint8 = 0x10
+	gipStatusConnected uint8 = 0x80
+)
+
 const (
 	gipHeaderSize        = 4
 	gipInputPayloadSize  = 14
