@@ -194,9 +194,9 @@ func TestGIPHandshakeAndGuideButton(t *testing.T) {
 	assert.Equal(t, uint32(0x0000FFFB), binary.LittleEndian.Uint32(announce[8:12]))
 	assert.Equal(t, uint16(xboxone.DefaultVID), binary.LittleEndian.Uint16(announce[12:14]))
 	assert.Equal(t, uint16(xboxone.DefaultPID), binary.LittleEndian.Uint16(announce[14:16]))
-	// Firmware Major=1, Minor=1; RF/Security/GIP protocol versions = 1.0
-	assert.Equal(t, uint16(1), binary.LittleEndian.Uint16(announce[16:18]))
-	assert.Equal(t, uint16(1), binary.LittleEndian.Uint16(announce[18:20]))
+	// Firmware Major=5, Minor=30; RF/Security/GIP protocol versions = 1.0
+	assert.Equal(t, uint16(5), binary.LittleEndian.Uint16(announce[16:18]))
+	assert.Equal(t, uint16(30), binary.LittleEndian.Uint16(announce[18:20]))
 	assert.Equal(t, []byte{0x01, 0x00, 0x01, 0x00, 0x01, 0x00}, announce[26:32])
 
 	// 2. Host requests GIP 0x04 Identify (198-byte MS-GIPUSB metadata = 4 chunks + terminator)

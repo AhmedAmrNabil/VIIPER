@@ -420,10 +420,10 @@ func (x *XboxOne) buildAnnouncePacketLocked() []byte {
 	// [12:14]: Vendor ID, [14:16]: Product ID
 	binary.LittleEndian.PutUint16(pkt[12:14], x.descriptor.Device.IDVendor)
 	binary.LittleEndian.PutUint16(pkt[14:16], x.descriptor.Device.IDProduct)
-	// [16:24]: Firmware version (Major=1, Minor=1, Build=0, Revision=0)
+	// [16:24]: Firmware version (Major=5, Minor=30, Build=0, Revision=0)
 	// Major/Minor must match SupportsDeviceFirmwareVersions in gipGamepadMetadata.
-	binary.LittleEndian.PutUint16(pkt[16:18], 1)
-	binary.LittleEndian.PutUint16(pkt[18:20], 1)
+	binary.LittleEndian.PutUint16(pkt[16:18], 5)
+	binary.LittleEndian.PutUint16(pkt[18:20], 30)
 	binary.LittleEndian.PutUint16(pkt[20:22], 0)
 	binary.LittleEndian.PutUint16(pkt[22:24], 0)
 	// [24:26]: Hardware version (Major=1, Minor=0)
