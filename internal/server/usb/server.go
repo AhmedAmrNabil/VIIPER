@@ -743,9 +743,11 @@ func (s *Server) handleUrbStream(conn net.Conn, dev usb.Device) error {
 		}
 	}
 
+	queuedDev, isQueuedDev := dev.(usb.QueuedReportDevice)
+
 	streamsMtx.Lock()
 	replyFuncs[dev] = replyOldest
-	if s.config.ReportBuffer > 0 {
+	if s.config.ReportBuffer > 0 && !isQueuedDev {
 		replyFuncs[dev] = func(ep uint32) {
 			in := inEndpoints[ep]
 			in.mtx.Lock()
@@ -951,7 +953,8 @@ func (s *Server) handleUrbStream(conn net.Conn, dev usb.Device) error {
 		if waitsForData {
 			in.mtx.Lock()
 			in.waiting = append(in.waiting, seq)
-			if in.resend == nil || len(in.reports) > 0 {
+			hasPending := len(in.reports) > 0 || (isQueuedDev && queuedDev.HasPendingReport(ep))
+			if in.resend == nil || hasPending {
 				in.mtx.Unlock()
 				replyOldest(ep)
 				continue

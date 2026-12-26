@@ -32,3 +32,15 @@ type ControlDevice interface {
 	// If handled is true, the returned bytes (if any) will be used as the IN data stage.
 	HandleControl(bmRequestType, bRequest uint8, wValue, wIndex, wLength uint16, data []byte) (resp []byte, handled bool)
 }
+
+// QueuedReportDevice is an optional interface for devices that manage their
+// own per-endpoint report queue (e.g. GIP devices multiplexing reliable
+// control/event packets with coalescable input reports on the same endpoint,
+// or multi-collection HID devices).
+//
+// When implemented, the USB server does not eagerly drain HandleTransfer into
+// its lossy ring buffer on NotifyReport, and immediately replies to incoming
+// IN URBs whenever HasPendingReport returns true.
+type QueuedReportDevice interface {
+	HasPendingReport(ep uint32) bool
+}

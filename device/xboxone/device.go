@@ -27,7 +27,7 @@ type XboxOne struct {
 
 	stateMu    sync.Mutex
 	inputState InputState
-	guideDown  bool
+	inputDirty bool
 
 	rumbleMu    sync.Mutex
 	rumbleState XOneRumbleState
@@ -38,6 +38,7 @@ type XboxOne struct {
 	protoMu      sync.Mutex
 	poweredOn    bool
 	announced    bool
+	guideDown    bool
 	lastAnnounce time.Time
 	seq          uint8
 	ctrlQueue    [][]byte
@@ -102,22 +103,53 @@ func (x *XboxOne) SetLEDCallback(f func(XOneLEDState)) {
 // UpdateInputState updates the device's current input state (thread-safe).
 func (x *XboxOne) UpdateInputState(state InputState) {
 	x.stateMu.Lock()
+	prev := x.inputState
 	x.inputState = state
-	newGuide := state.Buttons&ButtonGuide != 0
-	guideChanged := newGuide != x.guideDown
-	x.guideDown = newGuide
+	inputChanged := (state.Buttons&^ButtonGuide) != (prev.Buttons&^ButtonGuide) ||
+		state.LT != prev.LT || state.RT != prev.RT ||
+		state.LX != prev.LX || state.LY != prev.LY ||
+		state.RX != prev.RX || state.RY != prev.RY
+	if inputChanged {
+		x.inputDirty = true
+	}
 	x.stateMu.Unlock()
 
 	x.protoMu.Lock()
 	powered := x.poweredOn
+	newGuide := state.Buttons&ButtonGuide != 0
+	guideChanged := newGuide != x.guideDown
+	x.guideDown = newGuide
 	if guideChanged && powered {
 		x.enqueueCtrlLocked(x.buildGuidePacketLocked(newGuide))
 	}
 	x.protoMu.Unlock()
 
-	if powered {
+	if powered && (guideChanged || inputChanged) {
 		usbserver.NotifyReport(x, EndpointIn)
 	}
+}
+
+// HasPendingReport reports whether EP 1 IN has a queued GIP control/event packet
+// (such as a Guide button press/release) or a newly updated input report ready
+// for immediate delivery.
+func (x *XboxOne) HasPendingReport(ep uint32) bool {
+	if ep != 1 {
+		return false
+	}
+	x.protoMu.Lock()
+	hasCtrl := len(x.ctrlQueue) > 0 || !x.announced
+	powered := x.poweredOn
+	x.protoMu.Unlock()
+	if hasCtrl {
+		return true
+	}
+	if !powered {
+		return false
+	}
+	x.stateMu.Lock()
+	dirty := x.inputDirty
+	x.stateMu.Unlock()
+	return dirty
 }
 
 // HandleTransfer implements non-blocking interrupt IN/OUT transfers for GIP.
@@ -219,6 +251,7 @@ func (x *XboxOne) handleInterruptOut(out []byte) {
 			case gipPowerReset:
 				x.poweredOn = false
 				x.announced = false
+				x.guideDown = false
 				clearRumble = true
 				notifyCount++
 			}
@@ -320,6 +353,7 @@ func (x *XboxOne) handleRumblePacket(payload []byte) {
 func (x *XboxOne) nextInputReport() []byte {
 	x.stateMu.Lock()
 	st := x.inputState
+	x.inputDirty = false
 	x.stateMu.Unlock()
 
 	x.protoMu.Lock()

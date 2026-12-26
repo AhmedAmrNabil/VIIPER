@@ -499,3 +499,82 @@ func pollInputIgnoringSeq(t *testing.T, client *viiperTesting.TestUsbIpClient, c
 		time.Sleep(1 * time.Millisecond)
 	}
 }
+
+func TestGuideButtonNotDroppedUnderHighRateInput(t *testing.T) {
+	s := viiperTesting.NewTestServer(t)
+	defer s.UsbServer.Close() //nolint:errcheck
+	defer s.ApiServer.Close() //nolint:errcheck
+
+	r := s.ApiServer.Router()
+	r.Register("bus/{id}/add", handler.BusDeviceAdd(s.UsbServer, s.ApiServer))
+	r.RegisterStream("bus/{busId}/{deviceid}", api.DeviceStreamHandler(s.UsbServer))
+
+	require.NoError(t, s.ApiServer.Start())
+
+	b, err := virtualbus.NewWithBusID(1)
+	require.NoError(t, err)
+	defer b.Close() //nolint:errcheck
+	require.NoError(t, s.UsbServer.AddBus(b))
+
+	client := viiperclient.New(s.ApiServer.Addr())
+	stream, _, err := client.AddDeviceAndConnect(context.Background(), b.BusID(), xboxone.TypeName, nil)
+	require.NoError(t, err)
+	defer stream.Close() //nolint:errcheck
+
+	usbipClient := viiperTesting.NewUsbIpClient(t, s.UsbServer.Addr())
+	devs, err := usbipClient.ListDevices()
+	require.NoError(t, err)
+	require.Len(t, devs, 1)
+	imp, err := usbipClient.AttachDevice(devs[0].BusID)
+	require.NoError(t, err)
+	defer imp.Conn.Close() //nolint:errcheck
+
+	// Complete GIP Announce -> Power On
+	announce, err := usbipClient.ReadInputReport(imp.Conn)
+	require.NoError(t, err)
+	require.Equal(t, byte(0x02), announce[0])
+	require.NoError(t, usbipClient.Submit(imp.Conn, usbip.DirOut, 2, []byte{0x05, 0x20, 0x01, 0x01, 0x00}, nil))
+	status, err := usbipClient.ReadInputReport(imp.Conn)
+	require.NoError(t, err)
+	require.Equal(t, byte(0x03), status[0])
+
+	// Burst 100 changing input reports (simulating 1000Hz stick updates, far larger than
+	// ReportBuffer=16) with 5 Guide press/release cycles interleaved BEFORE the host reads EP1 IN.
+	const clicks = 5
+	for i := range clicks {
+		for j := range 10 {
+			st := xboxone.InputState{LX: int16(i*100 + j)}
+			require.NoError(t, stream.WriteBinary(&st))
+		}
+		down := xboxone.InputState{Buttons: xboxone.ButtonGuide, LX: int16(i*100 + 10)}
+		require.NoError(t, stream.WriteBinary(&down))
+		for j := range 10 {
+			st := xboxone.InputState{Buttons: xboxone.ButtonGuide, LX: int16(i*100 + 11 + j)}
+			require.NoError(t, stream.WriteBinary(&st))
+		}
+		up := xboxone.InputState{LX: int16(i*100 + 21)}
+		require.NoError(t, stream.WriteBinary(&up))
+	}
+	// Trailing burst of 40 more stick updates that previously evicted Guide packets from ReportBuffer.
+	for j := range 40 {
+		st := xboxone.InputState{LX: int16(1000 + j)}
+		require.NoError(t, stream.WriteBinary(&st))
+	}
+
+	// Give the API stream handler a moment to apply all writes.
+	time.Sleep(50 * time.Millisecond)
+
+	// Drain packets and verify all 5 Guide DOWN/UP pairs arrive in exact alternating order.
+	var guideEvents []byte
+	deadline := time.Now().Add(1 * time.Second)
+	for len(guideEvents) < clicks*2 && time.Now().Before(deadline) {
+		pkt, err := usbipClient.ReadInputReport(imp.Conn)
+		require.NoError(t, err)
+		if len(pkt) == 6 && pkt[0] == 0x07 && pkt[5] == 0x5B {
+			guideEvents = append(guideEvents, pkt[4])
+		}
+	}
+
+	expected := []byte{1, 0, 1, 0, 1, 0, 1, 0, 1, 0}
+	assert.Equal(t, expected, guideEvents, "every Guide press and release must be delivered without eviction")
+}
