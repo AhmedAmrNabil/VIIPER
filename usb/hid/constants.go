@@ -30,9 +30,17 @@ const (
 	UsageWheel    uint16 = 0x38
 )
 
-// Consumer usages.
+// Consumer usages (Usage Page 0x0C).
 const (
-	UsageACPan uint16 = 0x0238
+	UsageConsumerControl       uint16 = 0x0001
+	UsageConsumerScanNextTrack uint16 = 0x00B5
+	UsageConsumerScanPrevTrack uint16 = 0x00B6
+	UsageConsumerStop          uint16 = 0x00B7
+	UsageConsumerPlayPause     uint16 = 0x00CD
+	UsageConsumerMute          uint16 = 0x00E2
+	UsageConsumerVolumeUp      uint16 = 0x00E9
+	UsageConsumerVolumeDown    uint16 = 0x00EA
+	UsageACPan                 uint16 = 0x0238
 )
 
 // CollectionKind values.

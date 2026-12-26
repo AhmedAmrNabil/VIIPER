@@ -2,6 +2,7 @@
 package keyboard
 
 import (
+	"bytes"
 	"context"
 	"sync"
 	"sync/atomic"
@@ -13,16 +14,21 @@ import (
 	"github.com/Alia5/VIIPER/usbip"
 )
 
-// Keyboard implements the Device interface for a full HID keyboard with LED support.
+const maxPendingReports = 32
+
+// Keyboard implements the Device interface for a full HID keyboard with LED and Consumer Control support.
 type Keyboard struct {
 	ctx context.Context
 
-	tick        uint64
-	stateMu     sync.Mutex
-	inputState  InputState
-	ledState    uint8
-	ledCallback func(LEDState)
-	descriptor  usb.Descriptor
+	tick             uint64
+	stateMu          sync.Mutex
+	inputState       InputState
+	lastKbReport     []byte
+	lastConsumerMask uint8
+	pendingReports   [][]byte
+	ledState         uint8
+	ledCallback      func(LEDState)
+	descriptor       usb.Descriptor
 }
 
 // New returns a new Keyboard device.
@@ -40,6 +46,8 @@ func New(ctx context.Context, o *device.CreateOptions) (*Keyboard, error) {
 		}
 	}
 	d.inputState = *NewInputState()
+	d.lastKbReport = d.inputState.BuildReport()
+	d.lastConsumerMask = d.inputState.ConsumerMask()
 	return d, nil
 }
 
@@ -61,21 +69,120 @@ func (k *Keyboard) GetLEDState() LEDState {
 	}
 }
 
+func (k *Keyboard) enqueueReportLocked(report []byte) {
+	if len(k.pendingReports) >= maxPendingReports {
+		k.pendingReports = k.pendingReports[1:]
+	}
+	k.pendingReports = append(k.pendingReports, report)
+}
+
 // UpdateInputState updates the device's current input state (thread-safe).
 func (k *Keyboard) UpdateInputState(state InputState) {
+	kbReport := state.BuildReport()
+	consumerMask := state.ConsumerMask()
+
 	k.stateMu.Lock()
+	kbChanged := !bytes.Equal(kbReport, k.lastKbReport)
+	consumerChanged := consumerMask != k.lastConsumerMask
 	k.inputState = state
+	k.lastKbReport = kbReport
+	k.lastConsumerMask = consumerMask
+
+	notifyCount := 0
+	if consumerChanged {
+		k.enqueueReportLocked([]byte{ReportIDConsumer, consumerMask})
+		notifyCount++
+	}
+	if kbChanged || !consumerChanged {
+		k.enqueueReportLocked(kbReport)
+		notifyCount++
+	}
 	k.stateMu.Unlock()
-	usbserver.NotifyReport(k, 0x81)
+
+	for range notifyCount {
+		usbserver.NotifyReport(k, 0x81)
+	}
+}
+
+// HasPendingReport reports whether EP 1 IN has queued keyboard or consumer control reports.
+func (k *Keyboard) HasPendingReport(ep uint32) bool {
+	if ep != 1 {
+		return false
+	}
+	k.stateMu.Lock()
+	defer k.stateMu.Unlock()
+	return len(k.pendingReports) > 0
+}
+
+func (k *Keyboard) applyLEDOutput(out []byte) {
+	if len(out) == 0 {
+		return
+	}
+	leds := out[0]
+	if len(out) >= 2 && out[0] == ReportIDKeyboard {
+		leds = out[1]
+	}
+
+	k.stateMu.Lock()
+	k.ledState = leds
+	cb := k.ledCallback
+	k.stateMu.Unlock()
+
+	if cb != nil {
+		cb(LEDState{
+			NumLock:    leds&LEDNumLock != 0,
+			CapsLock:   leds&LEDCapsLock != 0,
+			ScrollLock: leds&LEDScrollLock != 0,
+			Compose:    leds&LEDCompose != 0,
+			Kana:       leds&LEDKana != 0,
+		})
+	}
+}
+
+// HandleControl handles HID class GET_REPORT and SET_REPORT requests on EP0.
+func (k *Keyboard) HandleControl(bmRequestType, bRequest uint8, wValue, wIndex, wLength uint16, out []byte) ([]byte, bool) {
+	const (
+		hidReqTypeIn   = 0xA1
+		hidReqTypeOut  = 0x21
+		hidReqGetReport = 0x01
+		hidReqSetReport = 0x09
+	)
+	if bmRequestType == hidReqTypeIn && bRequest == hidReqGetReport {
+		reportType := uint8(wValue >> 8)
+		reportID := uint8(wValue & 0xFF)
+		if reportType == 0x01 { // Input report
+			k.stateMu.Lock()
+			st := k.inputState
+			k.stateMu.Unlock()
+			if reportID == ReportIDConsumer {
+				return st.BuildConsumerReport(), true
+			}
+			return st.BuildReport(), true
+		}
+	}
+	if bmRequestType == hidReqTypeOut && bRequest == hidReqSetReport {
+		reportType := uint8(wValue >> 8)
+		if reportType == 0x02 { // Output report (LEDs)
+			k.applyLEDOutput(out)
+			return nil, true
+		}
+	}
+	return nil, false
 }
 
 // HandleTransfer implements interrupt IN/OUT for Keyboard.
 func (k *Keyboard) HandleTransfer(ctx context.Context, ep uint32, dir uint32, out []byte) []byte {
 	if dir == usbip.DirIn {
 		switch ep {
-		case 1: // 0x81 - keyboard input reports
+		case 1: // 0x81 - keyboard and consumer control input reports
 			atomic.AddUint64(&k.tick, 1)
 			k.stateMu.Lock()
+			if len(k.pendingReports) > 0 {
+				rep := k.pendingReports[0]
+				k.pendingReports = k.pendingReports[1:]
+				k.stateMu.Unlock()
+				return rep
+			}
 			st := k.inputState
 			k.stateMu.Unlock()
 			return st.BuildReport()
@@ -85,26 +192,13 @@ func (k *Keyboard) HandleTransfer(ctx context.Context, ep uint32, dir uint32, ou
 	}
 	if dir == usbip.DirOut && ep == 1 {
 		// 0x01 - LED state from host
-		if len(out) >= 1 {
-			k.stateMu.Lock()
-			k.ledState = out[0]
-			k.stateMu.Unlock()
-
-			if k.ledCallback != nil {
-				k.ledCallback(LEDState{
-					NumLock:    out[0]&LEDNumLock != 0,
-					CapsLock:   out[0]&LEDCapsLock != 0,
-					ScrollLock: out[0]&LEDScrollLock != 0,
-					Compose:    out[0]&LEDCompose != 0,
-					Kana:       out[0]&LEDKana != 0,
-				})
-			}
-		}
+		k.applyLEDOutput(out)
 	}
 	return nil
 }
 
-// HID Report Descriptor for a full keyboard with 256-bit key bitmap and LED output.
+// HID Report Descriptor for a full keyboard (Report ID 1) with 256-bit key bitmap,
+// LED output, and a Consumer Control collection (Report ID 2) for cross-platform media/volume keys.
 var reportDescriptor = hid.ReportDescriptor{
 	Items: []hid.Item{
 		hid.UsagePage{Page: hid.UsagePageGenericDesktop},
@@ -112,6 +206,8 @@ var reportDescriptor = hid.ReportDescriptor{
 		hid.Collection{
 			Kind: hid.CollectionApplication,
 			Items: []hid.Item{
+				hid.ReportID{ID: ReportIDKeyboard},
+
 				// Input Report: Modifiers (1 byte)
 				hid.UsagePage{Page: hid.UsagePageKeyboard},
 				hid.UsageMinimum{Min: 0xE0}, // Left Control
@@ -149,6 +245,31 @@ var reportDescriptor = hid.ReportDescriptor{
 				hid.ReportSize{Bits: 3},
 				hid.ReportCount{Count: 1},
 				hid.Output{Flags: hid.MainConst},
+			},
+		},
+		hid.UsagePage{Page: hid.UsagePageConsumer},
+		hid.Usage{Usage: hid.UsageConsumerControl},
+		hid.Collection{
+			Kind: hid.CollectionApplication,
+			Items: []hid.Item{
+				hid.ReportID{ID: ReportIDConsumer},
+				hid.LogicalMinimum{Min: 0},
+				hid.LogicalMaximum{Max: 1},
+				hid.ReportSize{Bits: 1},
+				hid.ReportCount{Count: 7},
+				hid.Usage{Usage: hid.UsageConsumerMute},
+				hid.Usage{Usage: hid.UsageConsumerVolumeUp},
+				hid.Usage{Usage: hid.UsageConsumerVolumeDown},
+				hid.Usage{Usage: hid.UsageConsumerPlayPause},
+				hid.Usage{Usage: hid.UsageConsumerStop},
+				hid.Usage{Usage: hid.UsageConsumerScanNextTrack},
+				hid.Usage{Usage: hid.UsageConsumerScanPrevTrack},
+				hid.Input{Flags: hid.MainData | hid.MainVar | hid.MainAbs},
+
+				// 1-bit padding to byte boundary
+				hid.ReportSize{Bits: 1},
+				hid.ReportCount{Count: 1},
+				hid.Input{Flags: hid.MainConst},
 			},
 		},
 	},

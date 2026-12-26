@@ -40,19 +40,78 @@ func (ls *LEDState) UnmarshalBinary(data []byte) error {
 	return nil
 }
 
-// BuildReport encodes an InputState into the 34-byte HID keyboard report.
+// Report IDs for the multi-collection HID keyboard descriptor.
+const (
+	ReportIDKeyboard uint8 = 1
+	ReportIDConsumer uint8 = 2
+)
+
+// Consumer Control report bitmasks (Report ID 2, byte 1).
+const (
+	ConsumerBitMute       uint8 = 1 << 0 // Usage 0xE2: Mute
+	ConsumerBitVolumeUp   uint8 = 1 << 1 // Usage 0xE9: Volume Increment
+	ConsumerBitVolumeDown uint8 = 1 << 2 // Usage 0xEA: Volume Decrement
+	ConsumerBitPlayPause  uint8 = 1 << 3 // Usage 0xCD: Play/Pause
+	ConsumerBitStop       uint8 = 1 << 4 // Usage 0xB7: Stop
+	ConsumerBitNextTrack  uint8 = 1 << 5 // Usage 0xB5: Scan Next Track
+	ConsumerBitPrevTrack  uint8 = 1 << 6 // Usage 0xB6: Scan Previous Track
+)
+
+var consumerKeyMap = []struct {
+	usage uint8
+	bit   uint8
+}{
+	{KeyMute, ConsumerBitMute},
+	{KeyVolumeUp, ConsumerBitVolumeUp},
+	{KeyVolumeDown, ConsumerBitVolumeDown},
+	{KeyMediaPlayPause, ConsumerBitPlayPause},
+	{KeyMediaStop, ConsumerBitStop},
+	{KeyMediaNext, ConsumerBitNextTrack},
+	{KeyMediaPrevious, ConsumerBitPrevTrack},
+}
+
+// ConsumerMask extracts the HID Consumer Control bitmask from the key bitmap.
+func (kb *InputState) ConsumerMask() uint8 {
+	var mask uint8
+	for _, entry := range consumerKeyMap {
+		if kb.KeyBitmap[entry.usage/8]&(1<<(entry.usage%8)) != 0 {
+			mask |= entry.bit
+		}
+	}
+	return mask
+}
+
+// BuildReport encodes an InputState into the 35-byte HID keyboard input report (Report ID 1).
+// Media/volume keys that are routed through the Consumer Control collection (Report ID 2)
+// are cleared from the Usage Page 0x07 bitmap to prevent duplicate or incorrect OS events.
 //
-// Report layout (34 bytes):
+// Report layout (35 bytes):
 //
-//	Byte 0: Modifiers (8 bits)
-//	Byte 1: Reserved (0x00)
-//	Bytes 2-33: Key bitmap (256 bits, 32 bytes)
+//	Byte 0: Report ID (0x01)
+//	Byte 1: Modifiers (8 bits)
+//	Byte 2: Reserved (0x00)
+//	Bytes 3-34: Key bitmap (256 bits, 32 bytes)
 func (kb *InputState) BuildReport() []byte {
-	b := make([]byte, 34)
-	b[0] = kb.Modifiers
-	b[1] = 0x00 // Reserved
-	copy(b[2:34], kb.KeyBitmap[:])
+	b := make([]byte, 35)
+	b[0] = ReportIDKeyboard
+	b[1] = kb.Modifiers
+	b[2] = 0x00 // Reserved
+	copy(b[3:35], kb.KeyBitmap[:])
+	for _, entry := range consumerKeyMap {
+		b[3+int(entry.usage/8)] &^= 1 << (entry.usage % 8)
+	}
 	return b
+}
+
+// BuildConsumerReport encodes the media/volume keys of InputState into the 2-byte
+// HID Consumer Control input report (Report ID 2).
+//
+// Report layout (2 bytes):
+//
+//	Byte 0: Report ID (0x02)
+//	Byte 1: Consumer Control button bitmask
+func (kb *InputState) BuildConsumerReport() []byte {
+	return []byte{ReportIDConsumer, kb.ConsumerMask()}
 }
 
 // MarshalBinary encodes InputState to variable-length wire format.

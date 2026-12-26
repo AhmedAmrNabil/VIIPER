@@ -32,32 +32,32 @@ func TestInputReports(t *testing.T) {
 				Modifiers: 0,
 				KeyBitmap: [32]uint8{},
 			},
-			expectedReport: []byte{0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0},
+			expectedReport: []byte{keyboard.ReportIDKeyboard, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0},
 		},
 		{
 			name:           "C",
 			inputState:     keyboard.PressKey(keyboard.KeyC),
-			expectedReport: []byte{0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+			expectedReport: []byte{keyboard.ReportIDKeyboard, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
 		},
 		{
 			name:           "CTRL+C",
 			inputState:     keyboard.PressKeyWithMod(keyboard.ModLeftCtrl, keyboard.KeyC),
-			expectedReport: []byte{0x01, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+			expectedReport: []byte{keyboard.ReportIDKeyboard, 0x01, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
 		},
 		{
 			name:           "SHIFT+C",
 			inputState:     keyboard.PressKeyWithMod(keyboard.ModLeftShift, keyboard.KeyC),
-			expectedReport: []byte{0x02, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+			expectedReport: []byte{keyboard.ReportIDKeyboard, 0x02, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
 		},
 		{
 			name:           "ALT+C",
 			inputState:     keyboard.PressKeyWithMod(keyboard.ModLeftAlt, keyboard.KeyC),
-			expectedReport: []byte{0x04, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+			expectedReport: []byte{keyboard.ReportIDKeyboard, 0x04, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
 		},
 		{
 			name:           "WASD",
 			inputState:     keyboard.PressKey(keyboard.KeyW, keyboard.KeyA, keyboard.KeyS, keyboard.KeyD),
-			expectedReport: []byte{0x00, 0x00, 0x90, 0x00, 0x40, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+			expectedReport: []byte{keyboard.ReportIDKeyboard, 0x00, 0x00, 0x90, 0x00, 0x40, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
 		},
 	}
 
@@ -129,27 +129,28 @@ func TestLEDs(t *testing.T) {
 		{
 			name:      "off",
 			ledMask:   0x00,
-			outPacket: []byte{0x00},
+			outPacket: []byte{keyboard.ReportIDKeyboard, 0x00},
 		},
 		{
 			name:      "numlock",
 			ledMask:   keyboard.LEDNumLock,
-			outPacket: []byte{keyboard.LEDNumLock},
+			outPacket: []byte{keyboard.ReportIDKeyboard, keyboard.LEDNumLock},
 		},
 		{
 			name:      "capslock",
 			ledMask:   keyboard.LEDCapsLock,
-			outPacket: []byte{keyboard.LEDCapsLock},
+			outPacket: []byte{keyboard.ReportIDKeyboard, keyboard.LEDCapsLock},
 		},
 		{
 			name:      "scrolllock",
 			ledMask:   keyboard.LEDScrollLock,
-			outPacket: []byte{keyboard.LEDScrollLock},
+			outPacket: []byte{keyboard.ReportIDKeyboard, keyboard.LEDScrollLock},
 		},
 		{
 			name:    "all",
 			ledMask: keyboard.LEDNumLock | keyboard.LEDCapsLock | keyboard.LEDScrollLock | keyboard.LEDCompose | keyboard.LEDKana,
 			outPacket: []byte{
+				keyboard.ReportIDKeyboard,
 				keyboard.LEDNumLock | keyboard.LEDCapsLock | keyboard.LEDScrollLock | keyboard.LEDCompose | keyboard.LEDKana,
 			},
 		},
@@ -209,6 +210,116 @@ func TestLEDs(t *testing.T) {
 				return
 			}
 			assert.Equal(t, tc.ledMask, buf[0])
+		})
+	}
+}
+
+func TestConsumerControlReports(t *testing.T) {
+	type testCase struct {
+		name           string
+		inputState     keyboard.InputState
+		expectedReport []byte
+	}
+
+	cases := []testCase{
+		{
+			name:           "Mute",
+			inputState:     keyboard.PressKey(keyboard.KeyMute),
+			expectedReport: []byte{keyboard.ReportIDConsumer, keyboard.ConsumerBitMute},
+		},
+		{
+			name:           "VolumeUp",
+			inputState:     keyboard.PressKey(keyboard.KeyVolumeUp),
+			expectedReport: []byte{keyboard.ReportIDConsumer, keyboard.ConsumerBitVolumeUp},
+		},
+		{
+			name:           "VolumeDown",
+			inputState:     keyboard.PressKey(keyboard.KeyVolumeDown),
+			expectedReport: []byte{keyboard.ReportIDConsumer, keyboard.ConsumerBitVolumeDown},
+		},
+		{
+			name:           "MediaPlayPause",
+			inputState:     keyboard.PressKey(keyboard.KeyMediaPlayPause),
+			expectedReport: []byte{keyboard.ReportIDConsumer, keyboard.ConsumerBitPlayPause},
+		},
+		{
+			name:           "MediaStop",
+			inputState:     keyboard.PressKey(keyboard.KeyMediaStop),
+			expectedReport: []byte{keyboard.ReportIDConsumer, keyboard.ConsumerBitStop},
+		},
+		{
+			name:           "MediaNext",
+			inputState:     keyboard.PressKey(keyboard.KeyMediaNext),
+			expectedReport: []byte{keyboard.ReportIDConsumer, keyboard.ConsumerBitNextTrack},
+		},
+		{
+			name:           "MediaPrevious",
+			inputState:     keyboard.PressKey(keyboard.KeyMediaPrevious),
+			expectedReport: []byte{keyboard.ReportIDConsumer, keyboard.ConsumerBitPrevTrack},
+		},
+		{
+			name:           "Release",
+			inputState:     keyboard.Release(),
+			expectedReport: []byte{keyboard.ReportIDConsumer, 0x00},
+		},
+	}
+
+	s := viiperTesting.NewTestServer(t)
+	defer s.UsbServer.Close() // nolint
+	defer s.ApiServer.Close() // nolint
+
+	r := s.ApiServer.Router()
+	r.Register("bus/{id}/add", handler.BusDeviceAdd(s.UsbServer, s.ApiServer))
+	r.RegisterStream("bus/{busId}/{deviceid}", api.DeviceStreamHandler(s.UsbServer))
+
+	if err := s.ApiServer.Start(); err != nil {
+		t.Fatalf("Failed to start API server: %v", err)
+	}
+
+	b, err := virtualbus.NewWithBusID(1)
+	if err != nil {
+		t.Fatalf("Failed to create virtual bus: %v", err)
+	}
+	defer b.Close() // nolint
+	_ = s.UsbServer.AddBus(b)
+
+	client := viiperclient.New(s.ApiServer.Addr())
+	stream, _, err := client.AddDeviceAndConnect(context.Background(), b.BusID(), keyboard.TypeName, nil)
+	if !assert.NoError(t, err) {
+		return
+	}
+	defer stream.Close() // nolint
+
+	usbipClient := viiperTesting.NewUsbIpClient(t, s.UsbServer.Addr())
+	devs, err := usbipClient.ListDevices()
+	if !assert.NoError(t, err) {
+		return
+	}
+	if !assert.Len(t, devs, 1) {
+		return
+	}
+	imp, err := usbipClient.AttachDevice(devs[0].BusID)
+	if !assert.NoError(t, err) {
+		return
+	}
+	if imp != nil && imp.Conn != nil {
+		defer imp.Conn.Close() // nolint
+	}
+
+	emptyState := keyboard.Release()
+	emptyKbReport := emptyState.BuildReport()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expectedReport, tc.inputState.BuildConsumerReport())
+			assert.Equal(t, emptyKbReport, tc.inputState.BuildReport(), "media keys must not leak into keyboard Usage Page 0x07 bitmap")
+			if !assert.NoError(t, stream.WriteBinary(&tc.inputState)) {
+				return
+			}
+			got, err := usbipClient.PollInputReport(imp.Conn, tc.expectedReport, 750*time.Millisecond)
+			if !assert.NoError(t, err) {
+				return
+			}
+			assert.Equal(t, tc.expectedReport, got)
 		})
 	}
 }

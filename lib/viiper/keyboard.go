@@ -118,9 +118,13 @@ typedef uintptr_t KeyboardDeviceHandle;
 #define KB_KEY_KP_9 0x61u
 #define KB_KEY_KP_0 0x62u
 #define KB_KEY_KP_DOT 0x63u
-#define KB_KEY_MUTE        0x7Fu
-#define KB_KEY_VOLUME_UP   0x80u
-#define KB_KEY_VOLUME_DOWN 0x81u
+#define KB_KEY_MUTE             0x7Fu
+#define KB_KEY_VOLUME_UP        0x80u
+#define KB_KEY_VOLUME_DOWN      0x81u
+#define KB_KEY_MEDIA_PLAY_PAUSE 0xE8u
+#define KB_KEY_MEDIA_STOP       0xE9u
+#define KB_KEY_MEDIA_NEXT       0xEBu
+#define KB_KEY_MEDIA_PREVIOUS   0xECu
 
 typedef struct {
 	uint8_t Modifiers;
