@@ -29,7 +29,8 @@
 
 ### Fork Additions Beyond Upstream
 1. **`device/xboxone/` + `lib/viiper/xboxone.go`**: Native Microsoft GIP emulation for both **Xbox One S (`xboxone`, `045E:02EA`)** and **Xbox Elite Wireless Controller Series 2 (`xboxelite2`, `045E:0B00`)**.
-2. **`device/keyboard/`**: Added HID Consumer Control collection for cross-platform media & volume keys (`VolumeUp`, `VolumeDown`, `MediaPlayPause`, `MediaNext`, `MediaPrevious`, etc.).
+2. **`device/keyboard/`**: Multi-collection HID descriptor adding a Consumer Control Top-Level Collection (Usage Page `0x0C`, Report ID `2`) for cross-platform media & volume keys (`Mute`, `VolumeUp`, `VolumeDown`, `MediaPlayPause`, `MediaStop`, `MediaNext`, `MediaPrevious`).
+3. **`usb.QueuedReportDevice` (`usb/device.go` + `internal/server/usb/server.go`)**: Optional device interface (`HasPendingReport(ep uint32) bool`) allowing devices that multiplex reliable control/event packets with coalescable input snapshots on the same IN endpoint (`XboxOne`, `XboxElite2`, `Keyboard`) to bypass `server.go`'s lossy `ReportBuffer` ring eviction.
 
 ---
 
@@ -59,8 +60,11 @@ Verified live against Windows inbox `dc1-controller.sys` + `xboxgip.sys` -> `xin
    - **Must** include the MS-GIPUSB Section 5.1 **Windows Security Opt-Out GUID** `{7A34CE77-7DE2-45C6-8CA4-0042C08BD94A}` in `SupportedInterfaces` so `0x06` Authenticate completes with a 2-byte `{0x01, 0x00}` response instead of hardware crypto challenges.
    - **Do not** include `guidDynamicLatencyInput` unless handling `0x0D` packets (Windows sends `0x0D` every 500 ms if advertised).
    - For `XboxElite2`, `MessageMetadata` must declare `0x20` with length `47` (matching `BuildElite2Report`), `0x09` len `9`, `0x0C` len `32`, `0x0E` len `5`, and `0x4D` len `64`.
-4. **Control Queue Priority (`device.go`)**:
-   - All GIP control/event packets (`0x01` ACK, `0x03` Status/Battery, `0x04` Metadata chunks, `0x06` Auth, `0x07` Guide Virtual Key `0x5B`, `0x0C` Firmware, `0x1E` Extended Serial) go into `ctrlQueue` and are drained **before** `0x20` input reports. This guarantees high-rate input (e.g. 1000 Hz stick updates) never evicts Guide button press/release events.
+4. **Control Queue Priority & `QueuedReportDevice` (`device.go`, `internal/server/usb/server.go`)**:
+   - All GIP control/event packets (`0x01` ACK, `0x03` Status/Battery, `0x04` Metadata chunks, `0x06` Auth, `0x07` Guide Virtual Key `0x5B`, `0x0C` Firmware, `0x1E` Extended Serial) go into `ctrlQueue` and are drained **before** `0x20` input reports.
+   - `XboxOne` implements `usb.QueuedReportDevice` (`HasPendingReport(ep)`): `server.go` skips eager `ReportBuffer` (default 16) pre-buffering on `NotifyReport` and immediately completes incoming IN URBs whenever `ctrlQueue` is non-empty, `!announced`, or `inputDirty` is set. Without this, 1000 Hz host input updates outpace Windows `xboxgip.sys`'s 4 ms (250 Hz) interrupt polling and evict edge-triggered `0x07` Guide down/up packets from `in.reports` (causing missed clicks or stuck-held Guide) while adding up to 16 frames of stale `0x20` lag.
+   - Normal `0x20` updates are coalesced via `inputDirty` (idle duplicate `UpdateInputState` calls do not wake `NotifyReport`), and `guideDown` is guarded under `protoMu` (reset on `gipPowerReset`) to prevent press/release reordering.
+   - **API design decision:** Keep `ButtonGuide` inside unified `InputState.Buttons` (`SetXboxOneDeviceState`) rather than splitting out a separate `SendXboxOneGuide(bool)` C export — GIP still multiplexes `0x07` and `0x20` on EP `0x81`, so `ctrlQueue` + `QueuedReportDevice` are required either way, and keeping edge-detection inside `device/xboxone` preserves parity across `libVIIPER` and TCP stream clients.
 5. **Elite Series 2 Paddles (`inputstate.go`)**:
    - `InputState.Buttons` upper bits `ButtonPaddle1..4` (`0x00010000`–`0x00080000`) map to `pkt[18]` (`payload[14]`) bits `0x01`, `0x02`, `0x04`, `0x08`.
    - `pkt[24]` (`payload[20]`) and `pkt[19]` (`payload[15]`) stay `0x00` (profile slot `0` = unmapped default) so SDL3/Steam and Linux `xpad.c` expose raw paddle inputs rather than muting them.
@@ -75,17 +79,32 @@ Verified live against Windows inbox `dc1-controller.sys` + `xboxgip.sys` -> `xin
 
 ---
 
-## 4. Build, Test & `libVIIPER` Exports
+## 4. `device/keyboard/` — Multi-Collection HID & Consumer Control Invariants
+
+- **Why Consumer Control (`0x0C`) is required:** On Windows, `kbdhid.sys` leaves Usage Page `0x07` `0x7F`/`0x80`/`0x81` (`Mute`/`VolumeUp`/`VolumeDown`) unassigned and ignores the reserved `0xE8`–`0xFF` range (`MediaPlayPause`/`MediaStop`/`MediaNext`/`MediaPrevious`). On Linux, `hid-input` also mis-maps Page `0x07` `0xEC` to `KEY_EJECTCD` instead of `KEY_PREVIOUSSONG`.
+- **Single-interface multi-TLC design (Report IDs `1` & `2`):**
+  - The keyboard keeps a **single HID interface** (Interface 0, EP `0x81` IN / `0x01` OUT) with two Top-Level Collections:
+    - **Report ID `1`** (`ReportIDKeyboard`): Usage Page `0x01`/`0x06` Keyboard — 35-byte input report (`[0x01, Modifiers, 0x00, KeyBitmap[32]]`) and 2-byte LED output report (`[0x01, leds]`).
+    - **Report ID `2`** (`ReportIDConsumer`): Usage Page `0x0C`/`0x01` Consumer Control — 2-byte input report (`[0x02, bitmask]`) mapping bits 0–6 to Mute (`0xE2`), Volume Increment (`0xE9`), Volume Decrement (`0xEA`), Play/Pause (`0xCD`), Stop (`0xB7`), Scan Next Track (`0xB5`), and Scan Previous Track (`0xB6`), plus 1 padding bit.
+  - **Why not a 2-interface USB composite device:** Windows caches `Service = HidUsb` per `VID/PID/Serial` (`USB\VID_2E8A&PID_0010\1337`); switching an existing single-interface device to 2 interfaces (`usbccgp`) without changing PID/Serial or uninstalling from Device Manager causes Windows to ignore Interface 1. With multi-TLC on Interface 0, `hidclass.sys` re-parses the HID report descriptor on every attach and cleanly enumerates both `HID Keyboard Device` (`COL01`) and `HID-compliant consumer control device` (`COL02`).
+- **Transparent C ABI compatibility & masking:** `KeyboardDeviceState` (Modifiers + 32-byte `KeyBitmap`) is unchanged (`KB_KEY_MEDIA_*` macros added to `lib/viiper/keyboard.go`). `BuildConsumerReport()` extracts the 7 media/volume bits from `KeyBitmap`, and `BuildReport()` **masks those 7 bits out** of the Usage Page `0x07` bitmap so Linux does not emit duplicate or wrong keycodes.
+- **Queueing & control transfers:** `Keyboard` implements `usb.QueuedReportDevice` (`pendingReports` FIFO, capped at 32) so rapid press/release transitions on Report IDs `1` and `2` are never evicted by `server.go`'s ring buffer, and implements `usb.ControlDevice` for EP0 `GET_REPORT`/`SET_REPORT` (LED output handling accepts both 2-byte `[0x01, leds]` and 1-byte `[leds]`).
+
+---
+
+## 5. Build, Test & `libVIIPER` Exports
 
 ### Running Tests
 ```powershell
 # Fast targeted tests with race detector
-go test -race -count=1 -v ./device/xboxone/...
+go test -race -count=1 -v ./device/xboxone/... ./device/keyboard/... ./internal/server/usb/...
 
 # Full suite (requires licenses.txt generated first via `just licenses`)
 just test
 ```
-> **Gotcha:** Building `cmd/viiper` or running `go test ./...` requires `internal/install/bundle/licenses.txt` (`//go:embed`). Run `just licenses` first if it's missing.
+> **Gotchas:**
+> - Building `cmd/viiper` or running `go test ./...` requires `internal/install/bundle/licenses.txt` (`//go:embed`). Run `just licenses` first if it's missing.
+> - On Windows, `device/ns2pro`'s `TestBuildReport05` can fail sporadically due to coarse Windows timer tick granularity (0 delta between consecutive monotonic timestamps); this is unrelated to `xboxone`/`keyboard` changes.
 
 ### Building `libVIIPER`
 - **Via `just`** (handles version info, `gendef`, `postbuild`, and licenses):
@@ -123,7 +142,7 @@ When `lib/viiper/*.go` or `device/*` changes:
 
 ---
 
-## 5. Conventions & Guardrails
+## 6. Conventions & Guardrails
 
 - Always use `t.Context()` (not `context.Background()`) in `device/xboxone` unit tests so `announceLoop()` goroutines exit cleanly and release allocated GIP identities.
 - Keep `HandleTransfer` strictly non-blocking; signal EP1 IN readiness via `usbserver.NotifyReport(x, EndpointIn)`.
