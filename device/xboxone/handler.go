@@ -17,13 +17,23 @@ var TypeName = viiperclient.DeviceType[viiperclient.NoOptions]{
 	Name: "xboxone",
 }
 
-func init() {
-	api.RegisterDevice(TypeName.Name, &handler{})
+var Elite2TypeName = viiperclient.DeviceType[viiperclient.NoOptions]{
+	Name: "xboxelite2",
 }
 
-type handler struct{}
+func init() {
+	api.RegisterDevice(TypeName.Name, &handler{elite2: false})
+	api.RegisterDevice(Elite2TypeName.Name, &handler{elite2: true})
+}
+
+type handler struct {
+	elite2 bool
+}
 
 func (h *handler) CreateDevice(ctx context.Context, o *device.CreateOptions) (usb.Device, error) {
+	if h.elite2 {
+		return NewElite2(ctx, o)
+	}
 	return New(ctx, o)
 }
 

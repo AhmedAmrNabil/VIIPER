@@ -23,9 +23,13 @@ typedef uintptr_t XboxOneDeviceHandle;
 #define XBOXONE_BUTTON_B           0x2000u
 #define XBOXONE_BUTTON_X           0x4000u
 #define XBOXONE_BUTTON_Y           0x8000u
+#define XBOXONE_BUTTON_PADDLE1     0x00010000u
+#define XBOXONE_BUTTON_PADDLE2     0x00020000u
+#define XBOXONE_BUTTON_PADDLE3     0x00040000u
+#define XBOXONE_BUTTON_PADDLE4     0x00080000u
 
 typedef struct {
-	// Button bitfield (lower 16 bits used; see XBOXONE_BUTTON_* defines)
+	// Button bitfield (lower 16 bits standard, bits 16-19 Elite 2 paddles; see XBOXONE_BUTTON_* defines)
 	uint32_t Buttons;
 	// Triggers: 0-255 (scaled to 10-bit 0-1023 on the GIP wire)
 	uint8_t LT;
@@ -68,6 +72,12 @@ static void viiper_call_xboxone_led(XboxOneLEDCallback fn, XboxOneDeviceHandle h
 	fn(handle, mode, brightness);
 }
 
+typedef void (*XboxOneGuideColorCallback)(XboxOneDeviceHandle handle, uint8_t white, uint8_t red, uint8_t green, uint8_t blue);
+
+static void viiper_call_xboxone_guide_color(XboxOneGuideColorCallback fn, XboxOneDeviceHandle handle, uint8_t white, uint8_t red, uint8_t green, uint8_t blue) {
+	fn(handle, white, red, green, blue);
+}
+
 */
 import "C"
 import (
@@ -82,7 +92,7 @@ import (
 	"github.com/Alia5/VIIPER/internal/server/api"
 )
 
-// CreateXboxOne creates a new Xbox One (GIP) device on the bus with the given ID on the server associated with the given handle.
+// CreateXboxOne creates a new Xbox One S (0x045E:0x02EA, GIP) device on the bus with the given ID on the server associated with the given handle.
 // @param serverHandle Handle to the USB server.
 // @param outDeviceHandle Output parameter for the created device handle.
 // @param busID ID of the bus to add the device to.
@@ -98,6 +108,39 @@ func CreateXboxOne(
 	autoAttachLocalhost bool,
 	idVendor uint16,
 	idProduct uint16,
+) bool {
+	return createXboxOneDevice(serverHandle, outDeviceHandle, busID, autoAttachLocalhost, idVendor, idProduct, false)
+}
+
+// CreateXboxElite2 creates a new Xbox Elite Wireless Controller Series 2 (0x045E:0x0B00, GIP) device on the bus.
+// The returned handle works with SetXboxOneDeviceState, SetXboxOneRumbleCallback, SetXboxOneLEDCallback, SetXboxOneBattery, and RemoveXboxOne.
+// @param serverHandle Handle to the USB server.
+// @param outDeviceHandle Output parameter for the created device handle.
+// @param busID ID of the bus to add the device to.
+// @param autoAttachLocalhost If true, the device will be automatically attached to a USBIP-Client/Driver running on THIS machine.
+// @param idVendor Optional USB vendor ID to set on the device (0 = default 0x045E).
+// @param idProduct Optional USB product ID to set on the device (0 = default 0x0B00).
+//
+//export CreateXboxElite2
+func CreateXboxElite2(
+	serverHandle C.USBServerHandle,
+	outDeviceHandle *C.XboxOneDeviceHandle,
+	busID uint32,
+	autoAttachLocalhost bool,
+	idVendor uint16,
+	idProduct uint16,
+) bool {
+	return createXboxOneDevice(serverHandle, outDeviceHandle, busID, autoAttachLocalhost, idVendor, idProduct, true)
+}
+
+func createXboxOneDevice(
+	serverHandle C.USBServerHandle,
+	outDeviceHandle *C.XboxOneDeviceHandle,
+	busID uint32,
+	autoAttachLocalhost bool,
+	idVendor uint16,
+	idProduct uint16,
+	elite2 bool,
 ) bool {
 	sh := cgo.Handle(serverHandle)
 	shw, ok := sh.Value().(*usbServerHandleWrapper)
@@ -118,7 +161,15 @@ func CreateXboxOne(
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	d, err := xboxone.New(ctx, opts)
+	var (
+		d   *xboxone.XboxOne
+		err error
+	)
+	if elite2 {
+		d, err = xboxone.NewElite2(ctx, opts)
+	} else {
+		d, err = xboxone.New(ctx, opts)
+	}
 	if err != nil {
 		cancel()
 		return false
@@ -270,6 +321,31 @@ func SetXboxOneLEDCallback(handle C.XboxOneDeviceHandle, cb C.XboxOneLEDCallback
 	}
 	xboxonedevice.SetLEDCallback(func(led xboxone.XOneLEDState) {
 		C.viiper_call_xboxone_led(cb, handle, C.uint8_t(led.Mode), C.uint8_t(led.Brightness))
+	})
+	return true
+}
+
+// SetXboxOneGuideColorCallback sets a callback to be invoked when the host sends GIP 0x0E Guide RGB color commands (Elite Series 2).
+// @param handle Handle to the Xbox One / Elite Series 2 device.
+// @param callback Callback receiving the device handle and white/red/green/blue channel intensities (0-255). Pass NULL to clear.
+//
+//export SetXboxOneGuideColorCallback
+func SetXboxOneGuideColorCallback(handle C.XboxOneDeviceHandle, cb C.XboxOneGuideColorCallback) bool {
+	dh := cgo.Handle(handle)
+	dhw, ok := dh.Value().(*deviceHandleWrapper)
+	if !ok {
+		return false
+	}
+	xboxonedevice, ok := dhw.device.(*xboxone.XboxOne)
+	if !ok {
+		return false
+	}
+	if cb == nil {
+		xboxonedevice.SetGuideColorCallback(nil)
+		return true
+	}
+	xboxonedevice.SetGuideColorCallback(func(c xboxone.XOneGuideColorState) {
+		C.viiper_call_xboxone_guide_color(cb, handle, C.uint8_t(c.White), C.uint8_t(c.Red), C.uint8_t(c.Green), C.uint8_t(c.Blue))
 	})
 	return true
 }

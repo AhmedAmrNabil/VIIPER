@@ -105,6 +105,34 @@ func (x *InputState) BuildReport(seq uint8) []byte {
 	return b
 }
 
+// BuildElite2Report encodes InputState into the 51-byte GIP 0x20 gamepad input
+// report used by Xbox Elite Series 2 controllers on firmware 5.17+ (47-byte payload):
+//   - [4:18]:  standard 14-byte gamepad payload (buttons, LT, RT, sticks)
+//   - [18]:    payload[14] rear paddles bitmask (0x01=P1, 0x02=P2, 0x04=P3, 0x08=P4)
+//   - [24]:    payload[20] active profile slot (0 = unmapped default, exposing raw paddles)
+func (x *InputState) BuildElite2Report(seq uint8) []byte {
+	base := x.BuildReport(seq)
+	b := make([]byte, gipElite2InputReportSize)
+	copy(b, base)
+	b[3] = gipElite2InputPayloadSize
+
+	var paddles uint8
+	if x.Buttons&ButtonPaddle1 != 0 {
+		paddles |= 0x01
+	}
+	if x.Buttons&ButtonPaddle2 != 0 {
+		paddles |= 0x02
+	}
+	if x.Buttons&ButtonPaddle3 != 0 {
+		paddles |= 0x04
+	}
+	if x.Buttons&ButtonPaddle4 != 0 {
+		paddles |= 0x08
+	}
+	b[gipHeaderSize+gipElite2PaddleOffset] = paddles
+	return b
+}
+
 // MarshalBinary encodes InputState to 20 bytes.
 func (x *InputState) MarshalBinary() ([]byte, error) {
 	b := make([]byte, InputWireSize)
@@ -169,6 +197,14 @@ func (r *XOneRumbleState) UnmarshalBinary(data []byte) error {
 type XOneLEDState struct {
 	Mode       uint8 // LEDMode* (0=Off, 1=On, 2=BlinkFast, 3=BlinkNormal, 4=BlinkSlow, 5=FadeSlow, 6=FadeFast)
 	Brightness uint8 // GIP brightness in nits (typically 0-50; 20 is standard default)
+}
+
+// XOneGuideColorState represents a GIP 0x0E Guide button RGB color command (Elite Series 2).
+type XOneGuideColorState struct {
+	White uint8 // Additive white intensity (0-255)
+	Red   uint8 // Red channel (0-255)
+	Green uint8 // Green channel (0-255)
+	Blue  uint8 // Blue channel (0-255)
 }
 
 // XOneBatteryState represents the battery status reported via GIP 0x03 Status.

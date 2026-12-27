@@ -17,17 +17,28 @@ const (
 	ButtonB         = 0x2000
 	ButtonX         = 0x4000
 	ButtonY         = 0x8000
+
+	// Elite Series 2 rear paddles (upper 16 bits of InputState.Buttons).
+	ButtonPaddle1 = 0x00010000 // P1: Right Upper (GIP paddle bit 0)
+	ButtonPaddle2 = 0x00020000 // P2: Right Lower (GIP paddle bit 1)
+	ButtonPaddle3 = 0x00040000 // P3: Left Upper  (GIP paddle bit 2)
+	ButtonPaddle4 = 0x00080000 // P4: Left Lower  (GIP paddle bit 3)
 )
 
-// USB identity and endpoint constants for Xbox One S Controller (Model 1708).
+// USB identity and endpoint constants for Xbox One S (Model 1708) and Elite Series 2.
 const (
 	DefaultVID     = 0x045E // Microsoft Corporation
 	DefaultPID     = 0x02EA // Xbox One S Controller
+	Elite2PID      = 0x0B00 // Xbox Elite Wireless Controller Series 2
 	DefaultSerial  = "3032363030303030303030303031"
+	Elite2Serial   = "3032363030303030303030303032"
 	EndpointIn     = 0x81 // Interrupt IN (GIP host-bound)
 	EndpointOut    = 0x02 // Interrupt OUT (GIP device-bound)
 	InputWireSize  = 20
 	RumbleWireSize = 4
+
+	gipDeviceIDDefault uint64 = 0x0000FFFB56495001
+	gipDeviceIDElite2  uint64 = 0x0000FFFB56495002
 )
 
 // Microsoft OS 1.0 descriptor parameters for Windows inbox xboxgip.sys binding.
@@ -47,7 +58,12 @@ const (
 	gipCmdVirtualKey   uint8 = 0x07
 	gipCmdRumble       uint8 = 0x09
 	gipCmdLED          uint8 = 0x0A
+	gipCmdFirmware     uint8 = 0x0C
+	gipCmdRawReport    uint8 = 0x0C
+	gipCmdGuideColor   uint8 = 0x0E
+	gipCmdExtended     uint8 = 0x1E
 	gipCmdInput        uint8 = 0x20
+	gipCmdEliteConfig  uint8 = 0x4D
 )
 
 // GIP header option flags.
@@ -130,11 +146,15 @@ const (
 )
 
 const (
-	gipHeaderSize        = 4
-	gipInputPayloadSize  = 14
-	gipInputReportSize   = gipHeaderSize + gipInputPayloadSize
-	gipRumblePayloadSize = 9
-	gipRumblePacketSize  = gipHeaderSize + gipRumblePayloadSize
-	gipLEDPayloadSize    = 3
-	gipMaxPacketSize     = 64
+	gipHeaderSize             = 4
+	gipInputPayloadSize       = 14
+	gipInputReportSize        = gipHeaderSize + gipInputPayloadSize
+	gipElite2InputPayloadSize = 47 // Elite Series 2 fw 5.17+ input payload (paddles @ [14], profile @ [20])
+	gipElite2InputReportSize  = gipHeaderSize + gipElite2InputPayloadSize
+	gipElite2PaddleOffset     = 14
+	gipRumblePayloadSize      = 9
+	gipRumblePacketSize       = gipHeaderSize + gipRumblePayloadSize
+	gipLEDPayloadSize         = 3
+	gipGuideColorPayloadSize  = 5
+	gipMaxPacketSize          = 64
 )

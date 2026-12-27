@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -18,12 +19,52 @@ import (
 
 const announceRetryInterval = 250 * time.Millisecond
 
+var (
+
+	activeIdentityMu sync.Mutex
+	activeDeviceIDs  = map[uint64]struct{}{}
+)
+
+func allocateIdentity(elite2 bool) (uint64, string) {
+	baseID := gipDeviceIDDefault
+	baseSerial := DefaultSerial
+	if elite2 {
+		baseID = gipDeviceIDElite2
+		baseSerial = Elite2Serial
+	}
+
+	activeIdentityMu.Lock()
+	defer activeIdentityMu.Unlock()
+
+	for i := uint64(0); i < 128; i++ {
+		candID := baseID + i*2
+		if _, used := activeDeviceIDs[candID]; !used {
+			activeDeviceIDs[candID] = struct{}{}
+			if i == 0 {
+				return candID, baseSerial
+			}
+			// Keep the 28-char serial format while making each concurrent instance unique.
+			suffix := uint8(candID & 0xFF)
+			return candID, fmt.Sprintf("%s%02X", baseSerial[:len(baseSerial)-2], suffix)
+		}
+	}
+	return baseID, baseSerial
+}
+
+func releaseIdentity(devID uint64) {
+	activeIdentityMu.Lock()
+	delete(activeDeviceIDs, devID)
+	activeIdentityMu.Unlock()
+}
+
 // XboxOne emulates a wired Xbox One S controller via the GIP USB protocol.
 type XboxOne struct {
 	device.OutputCallback[XOneRumbleState]
 
 	ctx        context.Context
 	descriptor usb.Descriptor
+	elite2     bool
+	deviceID   uint64
 
 	stateMu    sync.Mutex
 	inputState InputState
@@ -32,8 +73,9 @@ type XboxOne struct {
 	rumbleMu    sync.Mutex
 	rumbleState XOneRumbleState
 
-	ledMu       sync.Mutex
-	ledCallback func(XOneLEDState)
+	ledMu              sync.Mutex
+	ledCallback        func(XOneLEDState)
+	guideColorCallback func(XOneGuideColorState)
 
 	protoMu      sync.Mutex
 	poweredOn    bool
@@ -45,11 +87,29 @@ type XboxOne struct {
 	ctrlQueue    [][]byte
 }
 
-// New returns a new XboxOne device.
+// New returns a new Xbox One S (0x045E:0x02EA) device.
 func New(ctx context.Context, o *device.CreateOptions) (*XboxOne, error) {
+	return newController(ctx, o, false)
+}
+
+// NewElite2 returns a new Xbox Elite Wireless Controller Series 2 (0x045E:0x0B00) device.
+func NewElite2(ctx context.Context, o *device.CreateOptions) (*XboxOne, error) {
+	return newController(ctx, o, true)
+}
+
+func newController(ctx context.Context, o *device.CreateOptions, elite2 bool) (*XboxOne, error) {
+	devID, serial := allocateIdentity(elite2)
+	desc := MakeDescriptor()
+	if elite2 {
+		desc = MakeElite2Descriptor()
+	}
+	desc.Strings[3] = serial
+
 	d := &XboxOne{
 		ctx:        ctx,
-		descriptor: MakeDescriptor(),
+		descriptor: desc,
+		elite2:     elite2,
+		deviceID:   devID,
 		inputState: *NewInputState(),
 	}
 	if o != nil {
@@ -62,6 +122,8 @@ func New(ctx context.Context, o *device.CreateOptions) (*XboxOne, error) {
 	}
 	if ctx != nil {
 		go d.announceLoop()
+	} else {
+		releaseIdentity(devID)
 	}
 	return d, nil
 }
@@ -70,6 +132,7 @@ func New(ctx context.Context, o *device.CreateOptions) (*XboxOne, error) {
 // GIP initialization from the host so 0x02 Device Arrival packets are reliably
 // retried even when no input reports are flowing yet.
 func (x *XboxOne) announceLoop() {
+	defer releaseIdentity(x.deviceID)
 	ticker := time.NewTicker(announceRetryInterval)
 	defer ticker.Stop()
 	for {
@@ -98,6 +161,13 @@ func (x *XboxOne) SetRumbleCallback(f func(XOneRumbleState)) func() {
 func (x *XboxOne) SetLEDCallback(f func(XOneLEDState)) {
 	x.ledMu.Lock()
 	x.ledCallback = f
+	x.ledMu.Unlock()
+}
+
+// SetGuideColorCallback sets a callback invoked when GIP 0x0E Guide RGB color commands arrive.
+func (x *XboxOne) SetGuideColorCallback(f func(XOneGuideColorState)) {
+	x.ledMu.Lock()
+	x.guideColorCallback = f
 	x.ledMu.Unlock()
 }
 
@@ -227,7 +297,17 @@ func (x *XboxOne) handleInterruptOut(out []byte) {
 	seq := out[2]
 	payloadLen := int(out[3])
 	if cmd != gipCmdRumble {
-		slog.Debug("xboxone GIP OUT", "cmd", cmd, "opts", opts, "seq", seq, "plen", payloadLen, "hex", hex.EncodeToString(out))
+		if x.elite2 {
+			slog.Info("xboxelite2 GIP OUT",
+				"cmd", fmt.Sprintf("0x%02x", cmd),
+				"opts", fmt.Sprintf("0x%02x", opts),
+				"seq", seq,
+				"plen", payloadLen,
+				"hex", hex.EncodeToString(out),
+			)
+		} else {
+			slog.Debug("xboxone GIP OUT", "cmd", cmd, "opts", opts, "seq", seq, "plen", payloadLen, "hex", hex.EncodeToString(out))
+		}
 	}
 	payload := out[gipHeaderSize:]
 	if payloadLen > len(payload) {
@@ -283,6 +363,47 @@ func (x *XboxOne) handleInterruptOut(out []byte) {
 		notifyCount++
 	case gipCmdLED:
 		x.handleLEDPacket(payload)
+	case gipCmdGuideColor:
+		x.handleGuideColorPacket(payload)
+	case gipCmdFirmware:
+		if (opts&gipOptInternal) != 0 && len(payload) >= 2 && payload[0] == 0x01 {
+			fwMinor := uint16(30)
+			if x.elite2 {
+				fwMinor = 33
+			}
+			resp := make([]byte, gipHeaderSize+14)
+			resp[0] = gipCmdFirmware
+			resp[1] = gipOptInternal
+			resp[2] = seq
+			resp[3] = 14
+			resp[4] = 0x01
+			resp[5] = payload[1]
+			binary.LittleEndian.PutUint16(resp[10:12], 5)
+			binary.LittleEndian.PutUint16(resp[12:14], fwMinor)
+			x.protoMu.Lock()
+			x.enqueueCtrlLocked(resp)
+			x.protoMu.Unlock()
+			notifyCount++
+		}
+	case gipCmdExtended:
+		if (opts&gipOptInternal) != 0 && len(payload) >= 1 && payload[0] == 0x04 {
+			serial := x.descriptor.Strings[3]
+			if len(serial) > 14 {
+				serial = serial[:14]
+			}
+			resp := make([]byte, gipHeaderSize+2+len(serial))
+			resp[0] = gipCmdExtended
+			resp[1] = gipOptInternal
+			resp[2] = seq
+			resp[3] = uint8(2 + len(serial))
+			resp[4] = 0x04 // GIP_EXTCMD_GET_SERIAL_NUMBER
+			resp[5] = 0x00 // GIP_EXTENDED_STATUS_OK
+			copy(resp[6:], serial)
+			x.protoMu.Lock()
+			x.enqueueCtrlLocked(resp)
+			x.protoMu.Unlock()
+			notifyCount++
+		}
 	case gipCmdRumble:
 		x.handleRumblePacket(payload)
 	}
@@ -312,6 +433,24 @@ func (x *XboxOne) handleLEDPacket(payload []byte) {
 	}
 	x.ledMu.Lock()
 	cb := x.ledCallback
+	x.ledMu.Unlock()
+	if cb != nil {
+		cb(state)
+	}
+}
+
+func (x *XboxOne) handleGuideColorPacket(payload []byte) {
+	if len(payload) < gipGuideColorPayloadSize {
+		return
+	}
+	state := XOneGuideColorState{
+		White: payload[1],
+		Red:   payload[2],
+		Green: payload[3],
+		Blue:  payload[4],
+	}
+	x.ledMu.Lock()
+	cb := x.guideColorCallback
 	x.ledMu.Unlock()
 	if cb != nil {
 		cb(state)
@@ -379,6 +518,9 @@ func (x *XboxOne) nextInputReport() []byte {
 	seq := x.nextSeqLocked()
 	x.protoMu.Unlock()
 
+	if x.elite2 {
+		return st.BuildElite2Report(seq)
+	}
 	return st.BuildReport(seq)
 }
 
@@ -416,14 +558,18 @@ func (x *XboxOne) buildAnnouncePacketLocked() []byte {
 
 	// [4:12]: 8-byte Primary Device ID (LE uint64: 0x0000FFFBxxxxxxxx).
 	// MS-GIPUSB requires MSB bytes 0x00, 0x00, 0xFF, 0xFB or the host ignores Hello.
-	binary.LittleEndian.PutUint64(pkt[4:12], 0x0000FFFB56495001)
+	binary.LittleEndian.PutUint64(pkt[4:12], x.deviceID)
 	// [12:14]: Vendor ID, [14:16]: Product ID
 	binary.LittleEndian.PutUint16(pkt[12:14], x.descriptor.Device.IDVendor)
 	binary.LittleEndian.PutUint16(pkt[14:16], x.descriptor.Device.IDProduct)
-	// [16:24]: Firmware version (Major=5, Minor=30, Build=0, Revision=0)
-	// Major/Minor must match SupportsDeviceFirmwareVersions in gipGamepadMetadata.
+	// [16:24]: Firmware version (Major=5, Minor=30 for One S / 33 for Elite 2)
+	// Major/Minor must match SupportsDeviceFirmwareVersions in metadata.
+	fwMinor := uint16(30)
+	if x.elite2 {
+		fwMinor = 33
+	}
 	binary.LittleEndian.PutUint16(pkt[16:18], 5)
-	binary.LittleEndian.PutUint16(pkt[18:20], 30)
+	binary.LittleEndian.PutUint16(pkt[18:20], fwMinor)
 	binary.LittleEndian.PutUint16(pkt[20:22], 0)
 	binary.LittleEndian.PutUint16(pkt[22:24], 0)
 	// [24:26]: Hardware version (Major=1, Minor=0)
@@ -492,7 +638,7 @@ func buildAckPacket(seq, innerCmd, innerOpts uint8, bytesReceived uint16) []byte
 // enqueueDescriptorLocked splits the GIP 0x04 device descriptor into <=64-byte
 // GIP chunk packets and queues them on ctrlQueue.
 func (x *XboxOne) enqueueDescriptorLocked() {
-	desc := buildGIPDescriptor(x.descriptor.Device.IDVendor, x.descriptor.Device.IDProduct)
+	desc := buildGIPDescriptor(x.elite2)
 	if len(desc)+gipHeaderSize <= gipMaxPacketSize {
 		pkt := make([]byte, gipHeaderSize+len(desc))
 		pkt[0] = gipCmdIdentify

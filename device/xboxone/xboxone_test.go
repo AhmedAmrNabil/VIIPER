@@ -180,7 +180,7 @@ func TestBinaryMarshaling(t *testing.T) {
 }
 
 func TestGIPHandshakeAndGuideButton(t *testing.T) {
-	dev, err := xboxone.New(context.Background(), nil)
+	dev, err := xboxone.New(t.Context(), nil)
 	require.NoError(t, err)
 
 	// 1. Initial IN transfer returns GIP 0x02 Hello Device (Announce)
@@ -266,7 +266,7 @@ func TestGIPHandshakeAndGuideButton(t *testing.T) {
 }
 
 func TestGIPRumbleDecoding(t *testing.T) {
-	dev, err := xboxone.New(context.Background(), nil)
+	dev, err := xboxone.New(t.Context(), nil)
 	require.NoError(t, err)
 
 	var got xboxone.XOneRumbleState
@@ -324,7 +324,7 @@ func TestGIPRumbleDecoding(t *testing.T) {
 }
 
 func TestGIPLEDDecoding(t *testing.T) {
-	dev, err := xboxone.New(context.Background(), nil)
+	dev, err := xboxone.New(t.Context(), nil)
 	require.NoError(t, err)
 
 	var got xboxone.XOneLEDState
@@ -580,7 +580,7 @@ func TestGuideButtonNotDroppedUnderHighRateInput(t *testing.T) {
 }
 
 func TestBatteryStatusPacket(t *testing.T) {
-	dev, err := xboxone.New(context.Background(), nil)
+	dev, err := xboxone.New(t.Context(), nil)
 	require.NoError(t, err)
 
 	// Read initial 0x02 Announce to mark device announced.
@@ -624,4 +624,102 @@ func TestBatteryStatusPacket(t *testing.T) {
 	assert.Equal(t, byte(0x03), status2[0])
 	// 0x80 (connected) | 0x10 (charging) | (2 << 2) (ChargeKit) | 3 (Full) = 0x9B
 	assert.Equal(t, byte(0x9B), status2[4])
+}
+
+func TestElite2DescriptorAndHandshake(t *testing.T) {
+	dev, err := xboxone.NewElite2(t.Context(), nil)
+	require.NoError(t, err)
+
+	desc := dev.GetDescriptor()
+	assert.Equal(t, uint16(xboxone.DefaultVID), desc.Device.IDVendor)
+	assert.Equal(t, uint16(xboxone.Elite2PID), desc.Device.IDProduct)
+	assert.Equal(t, xboxone.Elite2Serial, desc.Strings[3])
+
+	announce := dev.HandleTransfer(context.Background(), 1, usbip.DirIn, nil)
+	require.Len(t, announce, 32)
+	assert.Equal(t, byte(0x02), announce[0])
+	assert.Equal(t, uint16(xboxone.Elite2PID), binary.LittleEndian.Uint16(announce[14:16]))
+	assert.Equal(t, uint16(5), binary.LittleEndian.Uint16(announce[16:18]))
+	assert.Equal(t, uint16(33), binary.LittleEndian.Uint16(announce[18:20]))
+
+	// Request 0x04 metadata and verify chunking terminates cleanly
+	dev.HandleTransfer(context.Background(), 2, usbip.DirOut, []byte{0x04, 0x20, 0x01, 0x00})
+	var chunks [][]byte
+	for {
+		pkt := dev.HandleTransfer(context.Background(), 1, usbip.DirIn, nil)
+		require.NotEmpty(t, pkt)
+		assert.Equal(t, byte(0x04), pkt[0])
+		chunks = append(chunks, pkt)
+		if pkt[3] == 0x00 {
+			break
+		}
+		require.Less(t, len(chunks), 20)
+	}
+	require.GreaterOrEqual(t, len(chunks), 6)
+	assert.Equal(t, byte(0xE0), chunks[0][1])
+	assert.Equal(t, byte(0x00), chunks[len(chunks)-1][3])
+
+	// GIP 0x0E Guide RGB color command invokes callback with (white, r, g, b)
+	var gotColor xboxone.XOneGuideColorState
+	colorCalled := 0
+	dev.SetGuideColorCallback(func(c xboxone.XOneGuideColorState) {
+		gotColor = c
+		colorCalled++
+	})
+	dev.HandleTransfer(context.Background(), 2, usbip.DirOut, []byte{0x0E, 0x00, 0x00, 0x05, 0x00, 0x10, 0x00, 0xFF, 0x80})
+	require.Equal(t, 1, colorCalled)
+	assert.Equal(t, xboxone.XOneGuideColorState{White: 0x10, Red: 0x00, Green: 0xFF, Blue: 0x80}, gotColor)
+
+	// Power On and verify 51-byte Elite 2 GIP 0x20 report encodes paddles at payload[14] (byte 18) with profile 0 at payload[20] (byte 24)
+	dev.HandleTransfer(context.Background(), 2, usbip.DirOut, []byte{0x05, 0x20, 0x02, 0x01, 0x00})
+	status := dev.HandleTransfer(context.Background(), 1, usbip.DirIn, nil)
+	require.Equal(t, byte(0x03), status[0])
+
+	dev.UpdateInputState(xboxone.InputState{
+		Buttons: xboxone.ButtonA | xboxone.ButtonPaddle1 | xboxone.ButtonPaddle3 | xboxone.ButtonPaddle4,
+	})
+	rep := dev.HandleTransfer(context.Background(), 1, usbip.DirIn, nil)
+	require.Len(t, rep, 51)
+	assert.Equal(t, byte(0x20), rep[0])
+	assert.Equal(t, byte(47), rep[3])
+	assert.Equal(t, uint16(1<<4), binary.LittleEndian.Uint16(rep[4:6])) // ButtonA
+	assert.Equal(t, byte(0x01|0x04|0x08), rep[18])                      // P1 | P3 | P4
+	assert.Equal(t, byte(0x00), rep[24])                                // profile slot 0
+}
+
+func TestDeduplicatesSerialAndDeviceID(t *testing.T) {
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	defer cancel1()
+	dev1, err := xboxone.NewElite2(ctx1, nil)
+	require.NoError(t, err)
+
+	ctx2, cancel2 := context.WithCancel(t.Context())
+	defer cancel2()
+	dev2, err := xboxone.NewElite2(ctx2, nil)
+	require.NoError(t, err)
+
+	serial1 := dev1.GetDescriptor().Strings[3]
+	serial2 := dev2.GetDescriptor().Strings[3]
+	assert.Equal(t, xboxone.Elite2Serial, serial1)
+	assert.NotEqual(t, serial1, serial2)
+
+	ann1 := dev1.HandleTransfer(t.Context(), 1, usbip.DirIn, nil)
+	ann2 := dev2.HandleTransfer(t.Context(), 1, usbip.DirIn, nil)
+	require.Len(t, ann1, 32)
+	require.Len(t, ann2, 32)
+	id1 := binary.LittleEndian.Uint64(ann1[4:12])
+	id2 := binary.LittleEndian.Uint64(ann2[4:12])
+	assert.NotEqual(t, id1, id2)
+
+	// Canceling dev1 releases its slot so a new Elite 2 reuses the primary identity.
+	cancel1()
+	require.Eventually(t, func() bool {
+		ctx3, cancel3 := context.WithCancel(t.Context())
+		defer cancel3()
+		dev3, err := xboxone.NewElite2(ctx3, nil)
+		if err != nil {
+			return false
+		}
+		return dev3.GetDescriptor().Strings[3] == xboxone.Elite2Serial
+	}, time.Second, 10*time.Millisecond)
 }
