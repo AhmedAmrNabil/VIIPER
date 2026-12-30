@@ -11,12 +11,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Alia5/VIIPER/internal/usbipdriver"
 	"github.com/alecthomas/kong"
 )
 
@@ -67,7 +66,6 @@ var (
 	client = &http.Client{
 		Timeout: apiTimeout,
 	}
-	versionRe = regexp.MustCompile(`v?(\d+(?:\.\d+)*)(?:-(\d+)-g[0-9a-f]+)?`)
 )
 
 func (r release) version() string {
@@ -189,48 +187,8 @@ func download(t Target, tag string) (string, error) {
 	return exe, downloadFile(fmt.Sprintf("%s/%s/viiper-%s-%s%s", t.Assets, tag, runtime.GOOS, runtime.GOARCH, filepath.Ext(exeName)), exe)
 }
 
-func parseVersion(s string) []int {
-	m := versionRe.FindStringSubmatch(s)
-	if m == nil {
-		return nil
-	}
-	var parts []int
-	for p := range strings.SplitSeq(m[1], ".") {
-		n, _ := strconv.Atoi(p)
-		parts = append(parts, n)
-	}
-	if m[2] != "" {
-		n, _ := strconv.Atoi(m[2])
-		parts = append(parts, n)
-	}
-
-	return parts
-}
-
 func ShouldUpdate(version, latest string) bool {
-	if version == "" {
-		return true
-	}
-	current := parseVersion(version)
-	if current == nil {
-		return false
-	}
-	available := parseVersion(latest)
-	for i := range max(len(current), len(available)) {
-		currentPart := 0
-		if i < len(current) {
-			currentPart = current[i]
-		}
-		availablePart := 0
-		if i < len(available) {
-			availablePart = available[i]
-		}
-		if currentPart != availablePart {
-			return currentPart < availablePart
-		}
-	}
-
-	return false
+	return usbipdriver.ShouldUpdate(version, latest)
 }
 
 func writeFile(path string, content []byte) error {
